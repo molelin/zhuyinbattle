@@ -20,6 +20,7 @@ import {
   type AchievementDefinition,
   type PoolSkinId,
 } from '../shared/achievements.ts';
+import { computeBattleMvp } from '../shared/battleEngine.ts';
 import { getCategoryLabel } from '../shared/dictionary.ts';
 import { JOBS, STAGES, getBossPartyScaling } from '../shared/jobs.ts';
 import type {
@@ -36,7 +37,9 @@ import {
   type ActiveSkillVfx,
   type ActiveWordVfx,
 } from './BattleStageVfx.tsx';
+import { MvpVictorySpotlight } from './MvpVictorySpotlight.tsx';
 import { HeroPixelSprite, MonsterPixelSprite } from './PixelSprites.tsx';
+import { StageAtmosphereHud, StageAtmosphereOverlay } from './StageAtmosphereLayer.tsx';
 import { ZhuyinPoolPanel } from './ZhuyinPoolPanel.tsx';
 
 interface BattleArenaProps {
@@ -156,6 +159,11 @@ export function BattleArena({
   const livingEnemies = useMemo(
     () => battle.combatants.filter((c) => c.alive && c.team !== myTeam),
     [battle.combatants, myTeam],
+  );
+
+  const mvpSummary = useMemo(
+    () => (battle.status === 'ongoing' ? null : computeBattleMvp(battle)),
+    [battle],
   );
 
   // Keep selected enemy valid
@@ -1046,6 +1054,8 @@ export function BattleArena({
             />
           </div>
           <div className="absolute inset-0 hd2d-vignette pointer-events-none" />
+          {/* Dynamic Weather & Day-Night HD-2D Lighting Overlay */}
+          <StageAtmosphereOverlay atmosphere={battle.atmosphere} paused={battle.paused} />
           {/* Illuminated HD-2D Perspective Battleground Floor Plane */}
           <div className="absolute inset-x-0 bottom-0 h-[46%] hd2d-diorama-floor pointer-events-none" />
           <div className="absolute inset-x-8 bottom-[36%] h-px bg-gradient-to-r from-transparent via-[#e0b354]/22 to-transparent pointer-events-none" />
@@ -1060,7 +1070,14 @@ export function BattleArena({
           />
 
           {/* Top Boss Raid HUD Bar (Solo & Co-op) OR PvP Versus Scoreboard */}
-          {singleBoss ? renderBossTopHud(singleBoss) : battle.mode === 'pvp' ? renderPvpTopHud() : null}
+          {singleBoss ? (
+            <div className="space-y-1.5">
+              {renderBossTopHud(singleBoss)}
+              <StageAtmosphereHud atmosphere={battle.atmosphere} />
+            </div>
+          ) : battle.mode === 'pvp' ? (
+            renderPvpTopHud()
+          ) : null}
 
           {/* Dramatic Phase 2 Banner */}
           {battle.phaseBanner && (
@@ -1333,13 +1350,17 @@ export function BattleArena({
 
       {/* VICTORY / DEFEAT SUMMARY MODAL */}
       {battle.status !== 'ongoing' && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="hd2d-panel hd2d-frame-gold rounded-xl max-w-xl w-full p-6 space-y-5">
-            <div className="text-center space-y-2">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-[#241d11] border border-[#e0b354] text-[#facc15]">
-                <Trophy className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div
+            className={`hd2d-panel hd2d-frame-gold rounded-xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 ${
+              mvpSummary ? 'max-w-3xl' : 'max-w-xl'
+            }`}
+          >
+            <div className="text-center space-y-1.5">
+              <div className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-[#241d11] border border-[#e0b354] text-[#facc15]">
+                <Trophy className="w-5 h-5" />
               </div>
-              <h2 className="font-display text-3xl font-black text-[#f3efe6]">
+              <h2 className="font-display text-2xl sm:text-3xl font-black text-[#f3efe6]">
                 {battle.mode === 'pvp'
                   ? battle.winnerTeam === 'red'
                     ? '紅隊獲勝！'
@@ -1350,7 +1371,7 @@ export function BattleArena({
                       ? '3 分鐘限時已到'
                       : '討伐失敗'}
               </h2>
-              <p className="text-sm text-[#b5ae9f]">
+              <p className="text-xs sm:text-sm text-[#b5ae9f]">
                 {battle.mode === 'pvp'
                   ? battle.endReason === 'pvp_time_decision'
                     ? '3 分鐘時間結束，依剩餘血量比例判定勝負。'
@@ -1363,17 +1384,26 @@ export function BattleArena({
               </p>
             </div>
 
+            {/* VICTORY MVP PIXEL BADGE & HERO CLOSE-UP SPOTLIGHT */}
+            {mvpSummary && (
+              <MvpVictorySpotlight
+                mvpSummary={mvpSummary}
+                battle={battle}
+                myCombatantId={myCombatantId}
+              />
+            )}
+
             <div className="grid grid-cols-4 gap-2 text-center bg-[#121622] border border-[#2b344b] rounded-lg p-3 font-mono tabular-nums">
               <div>
-                <div className="text-[11px] text-[#94a3b8]">已出詞數</div>
+                <div className="text-[11px] text-[#94a3b8]">全場出詞</div>
                 <div className="text-lg font-bold text-[#f3efe6] mt-0.5">
                   {battle.castHistory.length}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#94a3b8]">總傷害</div>
+                <div className="text-[11px] text-[#94a3b8]">全場總傷</div>
                 <div className="text-lg font-bold text-[#fb7185] mt-0.5">
-                  {battle.totalDamageDealt}
+                  {battle.totalDamageDealt.toLocaleString()}
                 </div>
               </div>
               <div>
@@ -1391,7 +1421,7 @@ export function BattleArena({
             </div>
 
             {battle.castHistory.length > 0 && (
-              <div className="max-h-40 overflow-y-auto bg-[#10141f] border border-[#273046] rounded-md p-3 space-y-1.5 text-xs">
+              <div className="max-h-36 overflow-y-auto bg-[#10141f] border border-[#273046] rounded-md p-3 space-y-1.5 text-xs">
                 <div className="text-[11px] font-semibold text-[#e0b354] mb-1">
                   本場詠唱詞彙紀錄
                 </div>

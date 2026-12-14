@@ -1093,6 +1093,385 @@
     0 14px 40px rgba(0, 0, 0, 0.72);
 }
 
+/* ==================== MVP PIXEL BADGE GLOW & HERO CLOSE-UP ANIMATIONS ==================== */
+@keyframes mvp-stage-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mvp-hero-closeup {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24px, 14px, 0) scale(1.38);
+    filter: brightness(2.2) contrast(1.15);
+  }
+  38% {
+    opacity: 1;
+    transform: translate3d(5px, -6px, 0) scale(1.12);
+    filter: brightness(1.35) contrast(1.06);
+  }
+  70% {
+    transform: translate3d(-2px, -2px, 0) scale(1.04);
+    filter: brightness(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.06);
+    filter: brightness(1);
+  }
+}
+
+@keyframes mvp-hero-float {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.08);
+  }
+}
+
+@keyframes mvp-curtain-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  22% {
+    opacity: 0.92;
+  }
+  72% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(190%) skewX(-22deg);
+  }
+}
+
+@keyframes mvp-shutter-flash {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.75);
+  }
+  45% {
+    opacity: 0.45;
+    transform: scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@keyframes mvp-rune-orbit {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes mvp-badge-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.9) rotate(-14deg);
+    filter: brightness(2.5) drop-shadow(0 0 18px rgba(254, 240, 138, 0.95));
+  }
+  48% {
+    opacity: 1;
+    transform: scale(0.92) rotate(3deg);
+    filter: brightness(1.5) drop-shadow(0 0 14px rgba(250, 204, 21, 0.85));
+  }
+  74% {
+    transform: scale(1.06) rotate(-1deg);
+    filter: brightness(1.18) drop-shadow(0 0 10px rgba(250, 204, 21, 0.6));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1) drop-shadow(0 0 8px rgba(250, 204, 21, 0.45));
+  }
+}
+
+@keyframes mvp-badge-rays {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg) scale(1);
+    opacity: 0.62;
+  }
+  50% {
+    transform: translate(-50%, -50%) rotate(180deg) scale(1.08);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg) scale(1);
+    opacity: 0.62;
+  }
+}
+
+@keyframes mvp-badge-glint {
+  0%, 62% {
+    opacity: 0;
+    transform: translateX(-140%) skewX(-28deg);
+  }
+  74% {
+    opacity: 0.85;
+  }
+  92% {
+    opacity: 0.65;
+    transform: translateX(160%) skewX(-28deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(180%) skewX(-28deg);
+  }
+}
+
+@keyframes mvp-badge-ring-pulse {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) rotate(45deg) scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(45deg) scale(1.65);
+  }
+}
+
+@keyframes mvp-sparkle-twinkle {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.55) rotate(0deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.18) rotate(45deg);
+  }
+  70% {
+    opacity: 0.7;
+    transform: scale(0.85) rotate(90deg);
+  }
+}
+
+@keyframes mvp-mote-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.6);
+  }
+  25% {
+    opacity: 0.95;
+  }
+  78% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--mvp-drift, 6px), -54px, 0) scale(1.05);
+  }
+}
+
+@keyframes mvp-stat-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-mvp-stage-reveal {
+  animation: mvp-stage-reveal 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-mvp-hero-closeup {
+  animation:
+    mvp-hero-closeup 680ms cubic-bezier(0.16, 1, 0.3, 1) both,
+    mvp-hero-float 2.8s ease-in-out 720ms infinite;
+  will-change: transform, opacity, filter;
+}
+
+.animate-mvp-curtain-sweep {
+  animation: mvp-curtain-sweep 820ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+
+.animate-mvp-shutter-flash {
+  animation: mvp-shutter-flash 640ms ease-out both;
+}
+
+.animate-mvp-rune-orbit {
+  animation: mvp-rune-orbit 22s linear infinite;
+}
+
+.animate-mvp-badge-stamp {
+  animation: mvp-badge-stamp 560ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+  will-change: transform, opacity, filter;
+}
+
+.animate-mvp-badge-rays {
+  animation: mvp-badge-rays 12s linear infinite;
+}
+
+.animate-mvp-badge-glint {
+  animation: mvp-badge-glint 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-mvp-badge-ring {
+  animation: mvp-badge-ring-pulse 780ms cubic-bezier(0.16, 1, 0.3, 1) 260ms both;
+}
+
+.animate-mvp-sparkle {
+  animation: mvp-sparkle-twinkle 2.1s ease-in-out infinite;
+}
+
+.animate-mvp-mote {
+  animation: mvp-mote-rise 3.2s ease-in-out infinite;
+}
+
+.animate-mvp-stat-rise {
+  animation: mvp-stat-rise 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* ==================== DYNAMIC STAGE WEATHER & DAY-NIGHT ATMOSPHERE FX ==================== */
+@keyframes atmo-rain-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(24px, -40px, 0) skewX(-14deg);
+  }
+  12% {
+    opacity: 0.72;
+  }
+  88% {
+    opacity: 0.62;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-58px, 420px, 0) skewX(-14deg);
+  }
+}
+
+@keyframes atmo-lightning-flash {
+  0%, 84%, 100% {
+    opacity: 0;
+  }
+  86% {
+    opacity: 0.34;
+  }
+  88% {
+    opacity: 0.04;
+  }
+  90% {
+    opacity: 0.24;
+  }
+  94% {
+    opacity: 0;
+  }
+}
+
+@keyframes atmo-ember-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.6);
+  }
+  18% {
+    opacity: 0.95;
+  }
+  78% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--ember-x, 28px), -340px, 0) scale(1.1);
+  }
+}
+
+@keyframes atmo-starfall-streak {
+  0% {
+    opacity: 0;
+    transform: translate3d(40px, -40px, 0) rotate(-35deg) scaleX(0.3);
+  }
+  14% {
+    opacity: 0.95;
+    transform: translate3d(-20px, 20px, 0) rotate(-35deg) scaleX(1.15);
+  }
+  42% {
+    opacity: 0;
+    transform: translate3d(-190px, 165px, 0) rotate(-35deg) scaleX(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-190px, 165px, 0) rotate(-35deg) scaleX(0.6);
+  }
+}
+
+@keyframes atmo-wind-mote {
+  0% {
+    opacity: 0;
+    transform: translate3d(-30px, 10px, 0) scale(0.7);
+  }
+  25% {
+    opacity: 0.65;
+  }
+  75% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(170px, -26px, 0) scale(1);
+  }
+}
+
+@keyframes atmo-night-star {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.2);
+  }
+}
+
+.animate-atmo-rain {
+  animation: atmo-rain-fall 0.85s linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-atmo-storm-rain {
+  animation: atmo-rain-fall 0.56s linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-atmo-lightning {
+  animation: atmo-lightning-flash 6.8s ease-out infinite;
+  will-change: opacity;
+}
+
+.animate-atmo-ember {
+  animation: atmo-ember-rise 4.4s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-atmo-starfall {
+  animation: atmo-starfall-streak 4.8s cubic-bezier(0.2, 0.9, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-atmo-wind-mote {
+  animation: atmo-wind-mote 5.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-atmo-night-star {
+  animation: atmo-night-star 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hd2d-godray,
   .animate-breathe,
@@ -1108,7 +1487,26 @@
   .animate-trail-strike-sweep,
   .animate-trail-impact-diamond,
   .animate-trail-reject,
-  .animate-achievement-toast {
+  .animate-achievement-toast,
+  .animate-mvp-stage-reveal,
+  .animate-mvp-hero-closeup,
+  .animate-mvp-curtain-sweep,
+  .animate-mvp-shutter-flash,
+  .animate-mvp-rune-orbit,
+  .animate-mvp-badge-stamp,
+  .animate-mvp-badge-rays,
+  .animate-mvp-badge-glint,
+  .animate-mvp-badge-ring,
+  .animate-mvp-sparkle,
+  .animate-mvp-mote,
+  .animate-mvp-stat-rise,
+  .animate-atmo-rain,
+  .animate-atmo-storm-rain,
+  .animate-atmo-lightning,
+  .animate-atmo-ember,
+  .animate-atmo-starfall,
+  .animate-atmo-wind-mote,
+  .animate-atmo-night-star {
     animation: none;
   }
 }

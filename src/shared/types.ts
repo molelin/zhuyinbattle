@@ -1,4 +1,5 @@
 import type { TravelerTitleId } from './achievements.ts';
+import type { StageAtmosphereState } from './atmosphere.ts';
 
 export type JobId = 'warrior' | 'scholar' | 'cleric' | 'hunter' | 'thief' | 'bard';
 
@@ -136,6 +137,51 @@ export interface CombatantBuffs {
   shieldHp: number;
 }
 
+export interface CombatantBattleStats {
+  damageDealt: number;
+  healingDone: number;
+  shieldGranted: number;
+  shieldsBroken: number;
+  breaksTriggered: number;
+  weaknessHits: number;
+  skillsCast: number;
+  partySupportCount: number;
+  highestSingleHit: number;
+  bestWord?: string;
+  bestWordDamage?: number;
+}
+
+export interface CombatantRankingRow {
+  combatantId: string;
+  name: string;
+  titleId?: TravelerTitleId;
+  jobId?: JobId;
+  team: TeamSide;
+  isBot: boolean;
+  isMvp: boolean;
+  mvpScore: number;
+  damageSharePct: number;
+  wordsSubmitted: number;
+  stats: CombatantBattleStats;
+}
+
+export interface BattleMvpSummary {
+  combatantId: string;
+  name: string;
+  titleId?: TravelerTitleId;
+  jobId?: JobId;
+  team: TeamSide;
+  isBot: boolean;
+  mvpBadge: string;
+  mvpScore: number;
+  primaryReason: string;
+  reasonHighlights: string[];
+  damageSharePct: number;
+  wordsSubmitted: number;
+  stats: CombatantBattleStats;
+  rankings: CombatantRankingRow[];
+}
+
 export interface Combatant {
   id: string;
   playerId: string | null;
@@ -164,6 +210,7 @@ export interface Combatant {
   breakRemainingMs: number;
   redrawCooldownMs: number;
   wordsSubmittedCount: number;
+  stats: CombatantBattleStats;
   buffs: CombatantBuffs;
   lastCastWord?: string;
   lastCastCategory?: WordCategory;
@@ -257,6 +304,8 @@ export interface BattleState {
   bossPhase: 1 | 2;
   /** Temporary dramatic banner when Boss enters Phase 2 */
   phaseBanner: { text: string; timestamp: number } | null;
+  /** Dynamic stage weather & day-night lighting state (active in adventure stages) */
+  atmosphere?: StageAtmosphereState;
   combatants: Combatant[];
   /** Private expanding atomic Zhuyin pool per hero combatant ID. Server strips other players' pools! */
   poolsByCombatantId: Record<string, ZhuyinTile[]>;

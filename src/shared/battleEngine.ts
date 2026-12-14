@@ -1,4 +1,10 @@
 import {
+  TIME_OF_DAY_DEFS,
+  WEATHER_DEFS,
+  computeAtmosphereForElapsed,
+  createInitialAtmosphere,
+} from './atmosphere.ts';
+import {
   findCuratedFormableWords,
   generatePersonalPool,
   getCategoryLabel,
@@ -15,9 +21,12 @@ import {
 import type {
   ActionAnimation,
   BattleLogEntry,
+  BattleMvpSummary,
   BattleState,
   BossIntent,
   Combatant,
+  CombatantBattleStats,
+  CombatantRankingRow,
   DictionarySettings,
   FloatingEvent,
   GameMode,
@@ -30,6 +39,20 @@ import type {
   WordSubmitFeedback,
   ZhuyinTile,
 } from './types.ts';
+
+function createEmptyBattleStats(): CombatantBattleStats {
+  return {
+    damageDealt: 0,
+    healingDone: 0,
+    shieldGranted: 0,
+    shieldsBroken: 0,
+    breaksTriggered: 0,
+    weaknessHits: 0,
+    skillsCast: 0,
+    partySupportCount: 0,
+    highestSingleHit: 0,
+  };
+}
 
 export const MATCH_DURATION_MS = 180_000; // 3 minutes
 export const BREAK_DURATION_MS = 10_000; // 10s Boss BREAK stun window
@@ -103,6 +126,7 @@ function createHeroCombatant(
     breakRemainingMs: 0,
     redrawCooldownMs: 0,
     wordsSubmittedCount: 0,
+    stats: createEmptyBattleStats(),
     buffs: {
       atkUpMs: 0,
       atkDownMs: 0,
@@ -156,6 +180,7 @@ function createBossCombatant(
     breakRemainingMs: 0,
     redrawCooldownMs: 0,
     wordsSubmittedCount: 0,
+    stats: createEmptyBattleStats(),
     buffs: {
       atkUpMs: 0,
       atkDownMs: 0,
@@ -201,10 +226,14 @@ export function createInitialBattleState(params: {
   const partySize = Math.max(1, heroes.length);
   const scaling = getBossPartyScaling(partySize);
   const bossUnit = boss[0];
+  const initialAtmosphere = mode === 'pvp' ? undefined : createInitialAtmosphere(stageId);
+  const atmoIntro = initialAtmosphere
+    ? ` 天象：【${TIME_OF_DAY_DEFS[initialAtmosphere.timeOfDay].name}】・【${WEATHER_DEFS[initialAtmosphere.weather].name}】`
+    : '';
   const introText =
     mode === 'pvp'
       ? `3 分鐘即時競技開始！連續打字集滿 0–10 能量、每詞解鎖 +1 注音，隨時施放技能對決！`
-      : `【${scaling.tierLabel}・${partySize}人】3 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！`;
+      : `【${scaling.tierLabel}・${partySize}人】3 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！${atmoIntro}`;
 
   return {
     id: nextId('battle'),
@@ -217,6 +246,7 @@ export function createInitialBattleState(params: {
     timeRemainingMs: MATCH_DURATION_MS,
     bossPhase: 1,
     phaseBanner: null,
+    atmosphere: initialAtmosphere,
     combatants,
     poolsByCombatantId,
     hintWordByCombatantId,
@@ -605,11 +635,16 @@ export function submitHeroWord(
   const pvpWordMult = battle.mode === 'pvp' ? 0.8 : 1.0;
   const miniHealAmt = battle.mode === 'pvp' ? 16 : 24;
 
+  let wordHealingTotal = 0;
+  let wordSupportCount = 0;
+
   const combatants = battle.combatants.map((c) => {
     // Update actor resources
     if (c.id === actor.id) {
       const nextEnergy = Math.min(c.maxEnergy, c.energy + energyGain);
       const healExtra = clericMiniHeal ? miniHealAmt : 0;
+      const actualHeal = Math.max(0, Math.min(c.maxHp, c.hp + healExtra) - c.hp);
+      wordHealingTotal += actualHeal;
       return {
         ...c,
         hp: Math.min(c.maxHp, c.hp + healExtra),
@@ -626,10 +661,12 @@ export function submitHeroWord(
       let nextEnergy = c.energy;
       if (clericMiniHeal) {
         nextHp = Math.min(c.maxHp, c.hp + miniHealAmt);
+        wordHealingTotal += Math.max(0, nextHp - c.hp);
         floatingAdds.push({ targetId: c.id, value: `+${miniHealAmt} 恩典`, tone: 'heal' });
       }
       if (bardPartyCharge) {
         nextEnergy = Math.min(c.maxEnergy, c.energy + 1);
+        wordSupportCount += 1;
         floatingAdds.push({ targetId: c.id, value: '+1 能量', tone: 'energy' });
       }
       return { ...c, hp: nextHp, energy: nextEnergy };
@@ -704,12 +741,36 @@ export function submitHeroWord(
     finalCombatants = combatants.map((c) => {
       if (c.id === actor.id && c.alive) {
         const recover = Math.round(c.maxHp * 0.15);
+        const nextHp = Math.min(c.maxHp, c.hp + recover);
+        wordHealingTotal += Math.max(0, nextHp - c.hp);
         floatingAdds.push({ targetId: c.id, value: `破防回氣 +${recover}`, tone: 'heal' });
-        return { ...c, hp: Math.min(c.maxHp, c.hp + recover) };
+        return { ...c, hp: nextHp };
       }
       return c;
     });
   }
+
+  // Record per-combatant contribution metrics for accurate Victory MVP scoring
+  finalCombatants = finalCombatants.map((c) => {
+    if (c.id !== actor.id) return c;
+    const prev = c.stats ?? createEmptyBattleStats();
+    const isBestWord = !prev.bestWord || wordDamageDealt >= (prev.bestWordDamage ?? 0);
+    return {
+      ...c,
+      stats: {
+        ...prev,
+        damageDealt: prev.damageDealt + wordDamageDealt,
+        healingDone: prev.healingDone + wordHealingTotal,
+        shieldsBroken: prev.shieldsBroken + actualShieldsBroken,
+        breaksTriggered: prev.breaksTriggered + (triggeredBreak ? 1 : 0),
+        weaknessHits: prev.weaknessHits + (hitWeakness ? 1 : 0),
+        partySupportCount: prev.partySupportCount + wordSupportCount,
+        highestSingleHit: Math.max(prev.highestSingleHit, wordDamageDealt),
+        bestWord: isBestWord ? word.word : prev.bestWord,
+        bestWordDamage: isBestWord ? wordDamageDealt : prev.bestWordDamage,
+      },
+    };
+  });
 
   if (target) {
     floatingAdds.push({
@@ -845,6 +906,11 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   const targetIds: string[] = [];
   let triggeredBreak = false;
   let totalSkillDamage = 0;
+  let maxSkillSingleHit = 0;
+  let skillShieldsBroken = 0;
+  let skillHealingTotal = 0;
+  let skillShieldGranted = 0;
+  let skillSupportCount = 0;
   let extraBreaks = 0;
   const elapsedSec = getElapsedSec(battle);
   let logs = [...battle.logs];
@@ -883,6 +949,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         (0.95 + Math.random() * 0.1);
       const dmgRes = applyDamageWithShield(enemy, rawDamage);
       totalSkillDamage += dmgRes.hpDamage;
+      maxSkillSingleHit = Math.max(maxSkillSingleHit, dmgRes.hpDamage);
 
       let nextShields = enemy.shields;
       let nextBroken = enemy.isBroken;
@@ -895,19 +962,24 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       if (skill.kind === 'analyze') {
         nextRevealed = enemy.weaknesses.map((w) => w.id);
         nextVulnMs = Math.max(nextVulnMs, 12_000);
+        skillSupportCount += 1;
         floatingAdds.push({ targetId: enemy.id, value: '弱點看破 +20%!', tone: 'buff' });
       }
 
       if (skill.id === 'hunter_snare') {
         nextAtb = Math.max(0, nextAtb - 35);
+        skillSupportCount += 1;
         floatingAdds.push({ targetId: enemy.id, value: '行動擊退!', tone: 'buff' });
       } else if (skill.id === 'thief_pilfer') {
         nextAtb = Math.max(0, nextAtb - 20);
         nextAtkDownMs = Math.max(nextAtkDownMs, 15_000);
+        skillSupportCount += 1;
         floatingAdds.push({ targetId: enemy.id, value: '降攻＆緩速', tone: 'buff' });
       }
 
       if (!enemy.isBroken && totalBreakPower > 0 && dmgRes.nextAlive && !dmgRes.blockedByInvincible) {
+        const brokenLayers = Math.min(enemy.shields, totalBreakPower);
+        skillShieldsBroken += brokenLayers;
         nextShields = Math.max(0, enemy.shields - totalBreakPower);
         if (nextShields === 0) {
           nextBroken = true;
@@ -959,8 +1031,10 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       combatants = combatants.map((c) => {
         if (c.id === actor.id && c.alive) {
           const recover = Math.round(c.maxHp * 0.15);
+          const nextHp = Math.min(c.maxHp, c.hp + recover);
+          skillHealingTotal += Math.max(0, nextHp - c.hp);
           floatingAdds.push({ targetId: c.id, value: `破防回氣 +${recover}`, tone: 'heal' });
-          return { ...c, hp: Math.min(c.maxHp, c.hp + recover) };
+          return { ...c, hp: nextHp };
         }
         return c;
       });
@@ -974,19 +1048,24 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
           : Math.max(32, Math.round(totalSkillDamage * 0.3));
       combatants = combatants.map((c) => {
         if (c.alive && c.team === actor.team) {
+          const nextHp = Math.min(c.maxHp, c.hp + healVal);
+          skillHealingTotal += Math.max(0, nextHp - c.hp);
           floatingAdds.push({ targetId: c.id, value: `+${healVal} HP`, tone: 'heal' });
-          return { ...c, hp: Math.min(c.maxHp, c.hp + healVal) };
+          return { ...c, hp: nextHp };
         }
         return c;
       });
     } else if (skill.id === 'bard_finale') {
       const healVal = 52;
+      skillSupportCount += Math.max(1, allies.length);
       combatants = combatants.map((c) => {
         if (c.alive && c.team === actor.team) {
+          const nextHp = Math.min(c.maxHp, c.hp + healVal);
+          skillHealingTotal += Math.max(0, nextHp - c.hp);
           floatingAdds.push({ targetId: c.id, value: `增傷 & +${healVal}`, tone: 'buff' });
           return {
             ...c,
-            hp: Math.min(c.maxHp, c.hp + healVal),
+            hp: nextHp,
             buffs: { ...c.buffs, atkUpMs: Math.max(c.buffs.atkUpMs, 18_000) },
           };
         }
@@ -1009,11 +1088,15 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       targetIds.push(ally.id);
       floatingAdds.push({ targetId: ally.id, value: `+${healAmount} HP`, tone: 'heal' });
     }
-    combatants = combatants.map((c) =>
-      c.alive && c.team === actor.team
-        ? { ...c, hp: Math.min(c.maxHp, c.hp + healAmount) }
-        : c,
-    );
+    combatants = combatants.map((c) => {
+      if (c.alive && c.team === actor.team) {
+        const nextHp = Math.min(c.maxHp, c.hp + healAmount);
+        skillHealingTotal += Math.max(0, nextHp - c.hp);
+        return { ...c, hp: nextHp };
+      }
+      return c;
+    });
+    skillSupportCount += 1;
     logs = appendLog(
       logs,
       elapsedSec,
@@ -1036,18 +1119,22 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
           tone: 'buff',
         });
       }
-      combatants = combatants.map((c) =>
-        c.alive && c.team === actor.team
-          ? {
-              ...c,
-              hp: Math.min(c.maxHp, c.hp + healVal),
-              buffs: {
-                ...c.buffs,
-                invincibleMs: Math.max(c.buffs.invincibleMs, invincMs),
-              },
-            }
-          : c,
-      );
+      skillSupportCount += Math.max(2, allies.length + 1);
+      combatants = combatants.map((c) => {
+        if (c.alive && c.team === actor.team) {
+          const nextHp = Math.min(c.maxHp, c.hp + healVal);
+          skillHealingTotal += Math.max(0, nextHp - c.hp);
+          return {
+            ...c,
+            hp: nextHp,
+            buffs: {
+              ...c.buffs,
+              invincibleMs: Math.max(c.buffs.invincibleMs, invincMs),
+            },
+          };
+        }
+        return c;
+      });
       logs = appendLog(
         logs,
         elapsedSec,
@@ -1068,6 +1155,8 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
           tone: 'buff',
         });
       }
+      skillShieldGranted += shieldVal * allies.length;
+      skillSupportCount += Math.max(1, allies.length);
       combatants = combatants.map((c) =>
         c.alive && c.team === actor.team
           ? {
@@ -1094,6 +1183,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         targetIds.push(ally.id);
         floatingAdds.push({ targetId: ally.id, value: '攻UP＆弱點+1能', tone: 'buff' });
       }
+      skillSupportCount += Math.max(1, allies.length);
       combatants = combatants.map((c) =>
         c.alive && c.team === actor.team
           ? {
@@ -1120,6 +1210,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
           targetIds.push(ally.id);
           floatingAdds.push({ targetId: ally.id, value: '+2 能量', tone: 'energy' });
         }
+        skillSupportCount += otherAllies.length * 2;
         combatants = combatants.map((c) =>
           c.alive && c.team === actor.team && c.id !== actor.id
             ? {
@@ -1143,9 +1234,11 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         floatingAdds.push({ targetId: actor.id, value: `+${soloHeal} & 攻UP`, tone: 'heal' });
         combatants = combatants.map((c) => {
           if (c.id === actor.id) {
+            const nextHp = Math.min(c.maxHp, c.hp + soloHeal);
+            skillHealingTotal += Math.max(0, nextHp - c.hp);
             return {
               ...c,
-              hp: Math.min(c.maxHp, c.hp + soloHeal),
+              hp: nextHp,
               buffs: { ...c.buffs, atkUpMs: Math.max(c.buffs.atkUpMs, 12_000) },
             };
           }
@@ -1158,6 +1251,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
             );
             sonicDmg = res.hpDamage;
             totalSkillDamage += res.hpDamage;
+            maxSkillSingleHit = Math.max(maxSkillSingleHit, res.hpDamage);
             targetIds.push(c.id);
             floatingAdds.push({
               targetId: c.id,
@@ -1173,6 +1267,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
           }
           return c;
         });
+        skillSupportCount += 1;
         logs = appendLog(
           logs,
           elapsedSec,
@@ -1190,6 +1285,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       const res = unlockNextZhuyinSymbol(pool, enemyWeaknesses);
       poolsByCombatantId[ally.id] = res.nextPool;
       if (res.unlockedSymbol) {
+        skillSupportCount += 1;
         lastUnlockedByCombatantId[ally.id] = { symbol: res.unlockedSymbol, timestamp: now };
         floatingAdds.push({
           targetId: ally.id,
@@ -1205,6 +1301,26 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       'gold',
     );
   }
+
+  // Record skill contribution metrics on the caster for accurate Victory MVP scoring
+  combatants = combatants.map((c) => {
+    if (c.id !== actor.id) return c;
+    const prev = c.stats ?? createEmptyBattleStats();
+    return {
+      ...c,
+      stats: {
+        ...prev,
+        damageDealt: prev.damageDealt + totalSkillDamage,
+        healingDone: prev.healingDone + skillHealingTotal,
+        shieldGranted: prev.shieldGranted + skillShieldGranted,
+        shieldsBroken: prev.shieldsBroken + skillShieldsBroken,
+        breaksTriggered: prev.breaksTriggered + extraBreaks,
+        skillsCast: prev.skillsCast + 1,
+        partySupportCount: prev.partySupportCount + skillSupportCount,
+        highestSingleHit: Math.max(prev.highestSingleHit, maxSkillSingleHit),
+      },
+    };
+  });
 
   const anim: ActionAnimation = {
     id: nextId('anim'),
@@ -1472,10 +1588,25 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
   const phaseBanner =
     battle.phaseBanner && now - battle.phaseBanner.timestamp < 3600 ? battle.phaseBanner : null;
 
+  let nextAtmosphere = battle.atmosphere;
+  if (battle.mode !== 'pvp') {
+    const atmoTick = computeAtmosphereForElapsed(
+      battle.stageId,
+      battle.durationMs - nextTimeRemainingMs,
+      battle.bossPhase,
+      battle.atmosphere,
+    );
+    nextAtmosphere = atmoTick.state;
+    if ((atmoTick.timeChanged || atmoTick.weatherChanged) && atmoTick.state.lastTransitionText) {
+      logs = appendLog(logs, elapsedSec, `【天象更迭】${atmoTick.state.lastTransitionText}`, 'sky');
+    }
+  }
+
   let nextBattle: BattleState = {
     ...battle,
     timeRemainingMs: nextTimeRemainingMs,
     phaseBanner,
+    atmosphere: nextAtmosphere,
     combatants,
     logs,
     recentFloatingEvents:
@@ -1646,3 +1777,164 @@ export function pickBotSkillToCast(battle: BattleState, botId: string): CastSkil
 
   return null;
 }
+
+/**
+ * Computes the authoritative Stage Victory MVP, personalized selection reason,
+ * exact performance stats, and full team contribution rankings.
+ * Returns null on PvE defeat / ongoing battles.
+ */
+export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
+  if (battle.status === 'ongoing') return null;
+  if (battle.mode !== 'pvp' && battle.status !== 'victory') return null;
+
+  const winningTeam: TeamSide =
+    battle.mode === 'pvp' ? (battle.winnerTeam ?? 'red') : 'party';
+
+  const allHeroes = battle.combatants.filter((c) => !c.isMonster);
+  const eligibleHeroes = allHeroes.filter((c) => c.team === winningTeam);
+  if (eligibleHeroes.length === 0) return null;
+
+  const scoreHero = (c: Combatant) => {
+    const s = c.stats ?? createEmptyBattleStats();
+    const damageScore = s.damageDealt * 1.0;
+    const sustainScore = s.healingDone * 1.25 + s.shieldGranted * 1.1;
+    const breakScore = s.breaksTriggered * 120 + s.shieldsBroken * 48 + s.weaknessHits * 30;
+    const supportScore = s.partySupportCount * 75;
+    const activityScore = c.wordsSubmittedCount * 22 + s.skillsCast * 35;
+    const total = Math.round(damageScore + sustainScore + breakScore + supportScore + activityScore);
+    return { total, damageScore, sustainScore, breakScore, supportScore, activityScore };
+  };
+
+  const teamTotalDamage = Math.max(
+    1,
+    eligibleHeroes.reduce((sum, c) => sum + (c.stats?.damageDealt ?? 0), 0),
+  );
+
+  // Rank eligible winning-side heroes first to pick the MVP
+  const scoredEligible = eligibleHeroes
+    .map((c) => ({ hero: c, score: scoreHero(c) }))
+    .sort((a, b) => {
+      if (b.score.total !== a.score.total) return b.score.total - a.score.total;
+      const dmgDiff = (b.hero.stats?.damageDealt ?? 0) - (a.hero.stats?.damageDealt ?? 0);
+      if (dmgDiff !== 0) return dmgDiff;
+      return b.hero.wordsSubmittedCount - a.hero.wordsSubmittedCount;
+    });
+
+  const winner = scoredEligible[0];
+  const mvpHero = winner.hero;
+  const mvpStats = mvpHero.stats ?? createEmptyBattleStats();
+  const mvpDamageSharePct = Math.round((mvpStats.damageDealt / teamTotalDamage) * 100);
+
+  // Build rankings across all heroes (winning side sorted first in PvP, or entire party in Co-op/Solo)
+  const rankings: CombatantRankingRow[] = allHeroes
+    .map((c) => {
+      const s = c.stats ?? createEmptyBattleStats();
+      const sc = scoreHero(c).total;
+      const sideTotalDmg = Math.max(
+        1,
+        allHeroes
+          .filter((h) => h.team === c.team)
+          .reduce((sum, h) => sum + (h.stats?.damageDealt ?? 0), 0),
+      );
+      return {
+        combatantId: c.id,
+        name: c.name,
+        titleId: c.titleId,
+        jobId: c.jobId,
+        team: c.team,
+        isBot: c.isBot,
+        isMvp: c.id === mvpHero.id,
+        mvpScore: sc,
+        damageSharePct: Math.round((s.damageDealt / sideTotalDmg) * 100),
+        wordsSubmitted: c.wordsSubmittedCount,
+        stats: s,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isMvp !== b.isMvp) return a.isMvp ? -1 : 1;
+      if (a.team === winningTeam && b.team !== winningTeam) return -1;
+      if (b.team === winningTeam && a.team !== winningTeam) return 1;
+      return b.mvpScore - a.mvpScore;
+    });
+
+  // Determine the most accurate MVP archetype badge & personalized explanation
+  const { total, damageScore, sustainScore, breakScore, supportScore } = winner.score;
+  const sustainRatio = total > 0 ? sustainScore / total : 0;
+  const breakRatio = total > 0 ? breakScore / total : 0;
+  const supportRatio = total > 0 ? supportScore / total : 0;
+
+  let mvpBadge = '全能符文主攻';
+  let primaryReason = '';
+
+  if (eligibleHeroes.length === 1) {
+    const isPvpDuel = battle.mode === 'pvp';
+    if (mvpStats.breaksTriggered >= 2 && breakRatio >= 0.25) {
+      mvpBadge = isPvpDuel ? '破盾決鬥王' : '破盾獨行者';
+      primaryReason = `獨自詠唱 ${mvpHero.wordsSubmittedCount} 個詞彙，累計打出 ${mvpStats.damageDealt.toLocaleString()} 點傷害並精準觸發 ${mvpStats.breaksTriggered} 次 BREAK 破防，完美主導${isPvpDuel ? '競技對決' : '單人討伐'}節奏！`;
+    } else if (mvpStats.healingDone + mvpStats.shieldGranted >= 220) {
+      mvpBadge = '不屈獨行聖衛';
+      primaryReason = `攻守兼備，獨力造成 ${mvpStats.damageDealt.toLocaleString()} 點傷害並維持 ${(mvpStats.healingDone + mvpStats.shieldGranted).toLocaleString()} 點治療與護盾，穩健${isPvpDuel ? '拿下競技勝利' : '完成討伐'}！`;
+    } else {
+      mvpBadge = isPvpDuel ? '競技決鬥王牌' : '符文討伐王牌';
+      primaryReason = `單騎上陣詠唱 ${mvpHero.wordsSubmittedCount} 詞、施放 ${mvpStats.skillsCast} 次職業技能，以 ${mvpStats.damageDealt.toLocaleString()} 點總輸出（最高單擊 ${mvpStats.highestSingleHit.toLocaleString()}）漂亮${isPvpDuel ? '擊敗對手' : '擊倒首領'}！`;
+    }
+  } else if (sustainRatio >= 0.34 && mvpStats.healingDone + mvpStats.shieldGranted >= 160) {
+    mvpBadge = '聖光守護者';
+    const healPart = mvpStats.healingDone > 0 ? `${mvpStats.healingDone.toLocaleString()} 點治療` : '';
+    const shieldPart = mvpStats.shieldGranted > 0 ? `${mvpStats.shieldGranted.toLocaleString()} 點護盾` : '';
+    const sustainText = [healPart, shieldPart].filter(Boolean).join('與 ');
+    const extraContrib =
+      mvpStats.damageDealt > 0
+        ? `同時貢獻 ${mvpStats.damageDealt.toLocaleString()} 點輸出`
+        : `並發動 ${Math.max(1, mvpStats.partySupportCount)} 次關鍵隊伍援護`;
+    primaryReason = `以高達 ${sustainText}穩固全隊防線，${extraContrib}，是全隊屹立不倒的致勝支柱！`;
+  } else if (breakScore >= damageScore * 0.65 && (mvpStats.breaksTriggered >= 2 || mvpStats.shieldsBroken >= 5)) {
+    mvpBadge = '破盾主宰';
+    primaryReason = `累計擊碎 ${mvpStats.shieldsBroken} 層護盾並觸發 ${mvpStats.breaksTriggered} 次 BREAK 破防（命中 ${mvpStats.weaknessHits} 次弱點），替全隊撕開關鍵爆發輸出窗口！`;
+  } else if (supportRatio >= 0.28 && mvpStats.partySupportCount >= 3) {
+    mvpBadge = '戰術支援核心';
+    primaryReason = `發動 ${mvpStats.partySupportCount} 次全隊增幅與節奏支援，並兼顧 ${mvpStats.damageDealt.toLocaleString()} 點傷害輸出，全面帶動隊伍連攜獲勝！`;
+  } else {
+    mvpBadge = mvpDamageSharePct >= 50 ? '核心輸出王牌' : '全能符文主攻';
+    primaryReason = `轟出全隊最高 ${mvpStats.damageDealt.toLocaleString()} 點傷害（佔陣營總輸出 ${mvpDamageSharePct}%），最高單擊達 ${mvpStats.highestSingleHit.toLocaleString()} 點，強勢帶領隊伍拿下勝利！`;
+  }
+
+  const reasonHighlights: string[] = [];
+  if (eligibleHeroes.length > 1) {
+    reasonHighlights.push(`總傷害 ${mvpStats.damageDealt.toLocaleString()}（佔全隊 ${mvpDamageSharePct}%）`);
+  } else {
+    reasonHighlights.push(`總傷害 ${mvpStats.damageDealt.toLocaleString()}`);
+  }
+  if (mvpStats.highestSingleHit > 0) {
+    reasonHighlights.push(`最高單擊 ${mvpStats.highestSingleHit.toLocaleString()}`);
+  }
+  if (mvpStats.shieldsBroken > 0 || mvpStats.breaksTriggered > 0) {
+    reasonHighlights.push(`破盾 ${mvpStats.shieldsBroken} 層・BREAK ${mvpStats.breaksTriggered} 次`);
+  }
+  if (mvpStats.healingDone + mvpStats.shieldGranted > 0) {
+    reasonHighlights.push(
+      `治療＆護盾 ${(mvpStats.healingDone + mvpStats.shieldGranted).toLocaleString()}`,
+    );
+  }
+  if (mvpStats.bestWord) {
+    reasonHighlights.push(`代表詞彙【${mvpStats.bestWord}】`);
+  }
+
+  return {
+    combatantId: mvpHero.id,
+    name: mvpHero.name,
+    titleId: mvpHero.titleId,
+    jobId: mvpHero.jobId,
+    team: mvpHero.team,
+    isBot: mvpHero.isBot,
+    mvpBadge,
+    mvpScore: total,
+    primaryReason,
+    reasonHighlights,
+    damageSharePct: mvpDamageSharePct,
+    wordsSubmitted: mvpHero.wordsSubmittedCount,
+    stats: mvpStats,
+    rankings,
+  };
+}
+

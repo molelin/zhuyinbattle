@@ -1,13 +1,4 @@
 import { useState } from 'react';
-import bossAstralArchonImg from '../assets/sprites/boss_astral_archon.png';
-import bossEmberDrakeImg from '../assets/sprites/boss_ember_drake.png';
-import bossForestTreantImg from '../assets/sprites/boss_forest_treant.png';
-import heroBardImg from '../assets/sprites/hero_bard.png';
-import heroClericImg from '../assets/sprites/hero_cleric.png';
-import heroHunterImg from '../assets/sprites/hero_hunter.png';
-import heroScholarImg from '../assets/sprites/hero_scholar.png';
-import heroThiefImg from '../assets/sprites/hero_thief.png';
-import heroWarriorImg from '../assets/sprites/hero_warrior.png';
 import type { JobId } from '../shared/types.ts';
 
 interface PixelGrid {
@@ -15,67 +6,81 @@ interface PixelGrid {
   palette: Record<string, string>;
 }
 
-const HERO_HD2D_SPRITES: Record<JobId, { src: string; alt: string; rimHex: string }> = {
+const SPRITE_MODULES = import.meta.glob('../assets/sprites/*.{png,webp,jpg,jpeg}', {
+  eager: true,
+  import: 'default',
+}) as Record<string, string>;
+
+function resolveSpriteAsset(stem: string): string | null {
+  for (const [path, url] of Object.entries(SPRITE_MODULES)) {
+    const fileName = path.split('/').pop() ?? '';
+    const baseName = fileName.replace(/\.[^.]+$/, '');
+    if (baseName === stem) return url;
+  }
+  return null;
+}
+
+const HERO_HD2D_SPRITES: Record<JobId, { src: string | null; alt: string; rimHex: string }> = {
   warrior: {
-    src: heroWarriorImg,
+    src: resolveSpriteAsset('hero_warrior'),
     alt: '劍士像素立繪',
     rimHex: 'rgba(239, 108, 77, 0.36)',
   },
   scholar: {
-    src: heroScholarImg,
+    src: resolveSpriteAsset('hero_scholar'),
     alt: '學者像素立繪',
     rimHex: 'rgba(56, 189, 248, 0.42)',
   },
   cleric: {
-    src: heroClericImg,
+    src: resolveSpriteAsset('hero_cleric'),
     alt: '聖職者像素立繪',
     rimHex: 'rgba(250, 204, 21, 0.42)',
   },
   hunter: {
-    src: heroHunterImg,
+    src: resolveSpriteAsset('hero_hunter'),
     alt: '獵人像素立繪',
     rimHex: 'rgba(52, 211, 153, 0.38)',
   },
   thief: {
-    src: heroThiefImg,
+    src: resolveSpriteAsset('hero_thief'),
     alt: '盜賊像素立繪',
     rimHex: 'rgba(168, 85, 247, 0.42)',
   },
   bard: {
-    src: heroBardImg,
+    src: resolveSpriteAsset('hero_bard'),
     alt: '吟遊詩人像素立繪',
     rimHex: 'rgba(244, 114, 182, 0.38)',
   },
 };
 
-const MONSTER_HD2D_SPRITES: Record<string, { src: string; alt: string; rimHex: string }> = {
+const MONSTER_HD2D_SPRITES: Record<string, { src: string | null; alt: string; rimHex: string }> = {
   forest_treant: {
-    src: bossForestTreantImg,
+    src: resolveSpriteAsset('boss_forest_treant'),
     alt: '苔蘚古樹王像素立繪',
     rimHex: 'rgba(74, 222, 128, 0.42)',
   },
   forest_wolf: {
-    src: bossForestTreantImg,
+    src: resolveSpriteAsset('boss_forest_treant'),
     alt: '森林魔物像素立繪',
     rimHex: 'rgba(74, 222, 128, 0.38)',
   },
   ember_drake: {
-    src: bossEmberDrakeImg,
+    src: resolveSpriteAsset('boss_ember_drake'),
     alt: '熾焰石像龍像素立繪',
     rimHex: 'rgba(249, 115, 22, 0.46)',
   },
   ember_sentinel: {
-    src: bossEmberDrakeImg,
+    src: resolveSpriteAsset('boss_ember_drake'),
     alt: '火山魔物像素立繪',
     rimHex: 'rgba(249, 115, 22, 0.4)',
   },
   astral_archon: {
-    src: bossAstralArchonImg,
+    src: resolveSpriteAsset('boss_astral_archon'),
     alt: '星界律法巨像像素立繪',
     rimHex: 'rgba(56, 189, 248, 0.48)',
   },
   astral_wraith: {
-    src: bossAstralArchonImg,
+    src: resolveSpriteAsset('boss_astral_archon'),
     alt: '星界魔物像素立繪',
     rimHex: 'rgba(129, 140, 248, 0.42)',
   },
@@ -205,7 +210,7 @@ export function HeroPixelSprite({
   // All 6 extracted hero HD-2D sprites naturally face RIGHT; flip horizontally when facing LEFT (PvP Blue side)
   const flipHorizontal = facing === 'left';
 
-  if (imgFailed) {
+  if (imgFailed || !sprite.src) {
     return renderFallbackSvg(FALLBACK_JOB_SPRITES[jobId] ?? FALLBACK_JOB_SPRITES.warrior, size, flipHorizontal);
   }
 
@@ -243,7 +248,7 @@ export function MonsterPixelSprite({
   // All 3 extracted boss HD-2D sprites naturally face LEFT toward the hero party; flip only if explicitly facing right
   const flipHorizontal = facing === 'right';
 
-  if (imgFailed) {
+  if (imgFailed || !sprite.src) {
     return renderFallbackSvg(FALLBACK_BOSS_SPRITE, size, flipHorizontal);
   }
 
