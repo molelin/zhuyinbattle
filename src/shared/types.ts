@@ -1,0 +1,364 @@
+import type { TravelerTitleId } from './achievements.ts';
+
+export type JobId = 'warrior' | 'scholar' | 'cleric' | 'hunter' | 'thief' | 'bard';
+
+export type WordCategory = 'general' | 'bible' | 'idiom';
+
+export interface DictionarySettings {
+  general: boolean;
+  bible: boolean;
+  idiom: boolean;
+}
+
+export type GameMode = 'solo' | 'coop' | 'pvp';
+
+export type StageId = 'ancient_forest' | 'ember_ruins' | 'astral_sanctum';
+
+export type TeamSide = 'party' | 'enemy' | 'red' | 'blue';
+
+export type WeaknessKind = 'category' | 'initial' | 'length';
+
+export interface Weakness {
+  id: string;
+  kind: WeaknessKind;
+  /** For category: 'general'|'bible'|'idiom'; for initial: 'ㄓ'|'ㄕ'|...; for length: '3' or '4' */
+  value: string;
+  label: string;
+  shortLabel: string;
+}
+
+export interface ZhuyinTile {
+  id: string;
+  symbol: string;
+  kind: 'initial' | 'medial' | 'final' | 'wildcard';
+  revealedHint?: boolean;
+}
+
+export interface WordEntry {
+  word: string;
+  category: WordCategory;
+  /** Tone-free syllables, e.g. ['ㄍㄨㄤ', 'ㄇㄧㄥ'] */
+  syllables: string[];
+  /** Atomic Zhuyin symbols needed (initials, medials, finals) */
+  tiles: string[];
+  basePower: number;
+  meaning: string;
+  bibleRef?: string;
+  bibleSnippet?: string;
+  isBible?: boolean;
+  isIdiom?: boolean;
+}
+
+export interface CharZhuyinCheck {
+  ch: string;
+  pron: string;
+  ok: boolean;
+  missing: string[];
+  usedWildcard?: boolean;
+}
+
+export interface WordVerificationResult {
+  word: string;
+  valid: boolean;
+  category: WordCategory;
+  isBible: boolean;
+  isIdiom: boolean;
+  syllables: string[];
+  usedSymbols: string[];
+  basePower: number;
+  dictStatus: 'found' | 'not_found' | 'offline';
+  dictDef: string;
+  bibleStatus: 'found' | 'not_found' | 'offline';
+  bibleCount: number;
+  bibleRef: string;
+  bibleSnippet: string;
+  charChecks: CharZhuyinCheck[];
+  missingSymbolCount: number;
+  wildcardAllowance: number;
+  errors: string[];
+}
+
+export type SkillTargetType = 'single_enemy' | 'all_enemies' | 'single_ally' | 'all_allies' | 'self';
+
+export interface JobSkill {
+  id: string;
+  name: string;
+  description: string;
+  targetType: SkillTargetType;
+  energyCost: number;
+  powerMultiplier: number;
+  bonusBreak: number;
+  hitCount?: number;
+  kind: 'attack' | 'heal' | 'shield' | 'buff' | 'disrupt' | 'analyze' | 'unlock_symbol';
+}
+
+export interface JobDefinition {
+  id: JobId;
+  name: string;
+  englishName: string;
+  title: string;
+  roleSummary: string;
+  wordBonusSummary: string;
+  accentHex: string;
+  maxHp: number;
+  atk: number;
+  skills: JobSkill[];
+}
+
+export interface BossIntent {
+  name: string;
+  target: 'single' | 'all';
+  powerMultiplier: number;
+  phase2Only?: boolean;
+}
+
+export interface BossPartyScaling {
+  partySize: 1 | 2 | 3 | 4;
+  tierLabel: string;
+  hpMultiplier: number;
+  atkMultiplier: number;
+  atbSpeedMultiplier: number;
+  phase2AtbMultiplier: number;
+  shieldBonus: number;
+  phase2ShieldBonus: number;
+  breakDurationMs: number;
+  aoeIntentWeight: number;
+  summary: string;
+}
+
+export interface CombatantBuffs {
+  atkUpMs: number;
+  atkDownMs: number;
+  hasteMs: number;
+  guardMs: number;
+  invincibleMs: number;
+  vulnMs: number;
+  shieldHp: number;
+}
+
+export interface Combatant {
+  id: string;
+  playerId: string | null;
+  name: string;
+  titleId?: TravelerTitleId;
+  isBot: boolean;
+  isMonster: boolean;
+  jobId?: JobId;
+  monsterKey?: string;
+  team: TeamSide;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  /** Real-time integer Energy gauge (0-10) charged by submitting words; spent to cast Job Skills */
+  energy: number;
+  maxEnergy: number;
+  /** Boss ATB action gauge (0-100); fires boss attack when reaching 100 */
+  atb: number;
+  /** Current telegraphed next Boss attack */
+  nextIntent?: BossIntent;
+  shields: number;
+  maxShields: number;
+  weaknesses: Weakness[];
+  revealedWeaknessIds: string[];
+  isBroken: boolean;
+  breakRemainingMs: number;
+  redrawCooldownMs: number;
+  wordsSubmittedCount: number;
+  buffs: CombatantBuffs;
+  lastCastWord?: string;
+  lastCastCategory?: WordCategory;
+  alive: boolean;
+}
+
+export interface FloatingEvent {
+  id: string;
+  targetId: string;
+  value: string;
+  tone: 'damage' | 'weak' | 'break' | 'heal' | 'buff' | 'energy' | 'miss';
+  timestamp: number;
+}
+
+export interface ActionAnimation {
+  id: string;
+  actorId: string;
+  actorName: string;
+  targetIds: string[];
+  skillId?: string;
+  skillName: string;
+  isAoe?: boolean;
+  word?: string;
+  wordCategory?: WordCategory;
+  wordMeaning?: string;
+  bibleRef?: string;
+  bibleSnippet?: string;
+  isBibleAndIdiom?: boolean;
+  isUltimate?: boolean;
+  triggeredBreak: boolean;
+  hitWeakness: boolean;
+  passiveTriggered?: string;
+  timestamp: number;
+}
+
+export interface WordSubmitFeedback {
+  id: string;
+  ok: boolean;
+  actorId: string;
+  actorName: string;
+  targetId?: string;
+  word: string;
+  category?: WordCategory;
+  message: string;
+  damage?: number;
+  energyGain: number;
+  unlockedSymbol: string | null;
+  hitWeakness: boolean;
+  shieldsBroken: number;
+  triggeredBreak: boolean;
+  dictDef?: string;
+  bibleRef?: string;
+  bibleSnippet?: string;
+  isBibleAndIdiom?: boolean;
+  passiveNote?: string;
+  timestamp: number;
+}
+
+export interface BattleLogEntry {
+  id: string;
+  elapsedSec: number;
+  text: string;
+  accent?: 'gold' | 'crimson' | 'emerald' | 'sky' | 'neutral';
+}
+
+export interface CastRecord {
+  actorName: string;
+  word: string;
+  category: WordCategory;
+  damage?: number;
+  energyGain: number;
+  hitWeakness: boolean;
+  bibleRef?: string;
+  meaning?: string;
+}
+
+export interface BattleState {
+  id: string;
+  mode: GameMode;
+  stageId: StageId;
+  dictSettings: DictionarySettings;
+  /** Number of party members scaling this raid (1-4) */
+  partySize: number;
+  /** Scaled Boss BREAK stun window duration in ms (10s solo -> 8.5s 4-player raid) */
+  breakDurationMs: number;
+  /** Total match duration in ms (180_000 = 3 minutes) */
+  durationMs: number;
+  /** Remaining match countdown in ms */
+  timeRemainingMs: number;
+  /** Boss phase: 1 (100%–51% HP) -> 2 (<=50% HP enraged, switched weaknesses & faster ATB) */
+  bossPhase: 1 | 2;
+  /** Temporary dramatic banner when Boss enters Phase 2 */
+  phaseBanner: { text: string; timestamp: number } | null;
+  combatants: Combatant[];
+  /** Private expanding atomic Zhuyin pool per hero combatant ID. Server strips other players' pools! */
+  poolsByCombatantId: Record<string, ZhuyinTile[]>;
+  /** Server-side hint seed word for reference */
+  hintWordByCombatantId: Record<string, string>;
+  /** Most recently unlocked Zhuyin symbol per hero for glowing NEW indicator */
+  lastUnlockedByCombatantId: Record<string, { symbol: string; timestamp: number } | null>;
+  /** Words already submitted in this battle (prevents repeating same word) */
+  usedWords: string[];
+  paused: boolean;
+  pausedBy?: string | null;
+  status: 'ongoing' | 'victory' | 'defeat';
+  endReason?: 'boss_defeated' | 'party_wiped' | 'time_up' | 'pvp_ko' | 'pvp_time_decision';
+  winnerTeam?: TeamSide;
+  logs: BattleLogEntry[];
+  lastAnimation: ActionAnimation | null;
+  lastWordEvent: WordSubmitFeedback | null;
+  recentFloatingEvents: FloatingEvent[];
+  totalBreaks: number;
+  totalDamageDealt: number;
+  castHistory: CastRecord[];
+}
+
+export interface RoomSlot {
+  id: string;
+  playerId: string | null;
+  name: string;
+  titleId?: TravelerTitleId;
+  isBot: boolean;
+  jobId: JobId;
+  team: 'party' | 'red' | 'blue';
+  ready: boolean;
+  connected: boolean;
+}
+
+export interface GameRoom {
+  code: string;
+  name: string;
+  mode: 'coop' | 'pvp';
+  stageId: StageId;
+  dictSettings: DictionarySettings;
+  hostPlayerId: string;
+  slots: RoomSlot[];
+  status: 'lobby' | 'battle' | 'finished';
+}
+
+export interface PublicRoomSummary {
+  code: string;
+  name: string;
+  mode: 'coop' | 'pvp';
+  stageId: StageId;
+  dictSettings: DictionarySettings;
+  playerCount: number;
+  botCount: number;
+  maxPlayers: number;
+  status: 'lobby' | 'battle' | 'finished';
+}
+
+export type ClientWsMessage =
+  | { type: 'client:hello'; playerId: string; name: string; titleId?: TravelerTitleId }
+  | { type: 'room:list' }
+  | {
+      type: 'room:create';
+      mode: 'coop' | 'pvp';
+      stageId: StageId;
+      dictSettings: DictionarySettings;
+      jobId: JobId;
+      roomName?: string;
+    }
+  | { type: 'room:join'; code: string; jobId?: JobId }
+  | { type: 'room:leave' }
+  | { type: 'room:select_job'; jobId: JobId }
+  | { type: 'room:toggle_team'; team: 'red' | 'blue' }
+  | { type: 'room:toggle_ready' }
+  | {
+      type: 'room:update_settings';
+      stageId?: StageId;
+      dictSettings?: DictionarySettings;
+      mode?: 'coop' | 'pvp';
+    }
+  | { type: 'room:add_bot'; jobId?: JobId; team?: 'party' | 'red' | 'blue' }
+  | { type: 'room:remove_bot'; slotId: string }
+  | { type: 'room:start' }
+  | { type: 'room:return_lobby' }
+  | { type: 'battle:redraw_pool' }
+  | { type: 'battle:toggle_pause' }
+  | {
+      type: 'battle:submit_word';
+      word: string;
+      targetId?: string;
+    }
+  | {
+      type: 'battle:cast_skill';
+      skillId: string;
+      targetId?: string;
+    };
+
+export type ServerWsMessage =
+  | { type: 'server:welcome'; playerId: string; rooms: PublicRoomSummary[] }
+  | { type: 'room:list_update'; rooms: PublicRoomSummary[] }
+  | { type: 'room:state'; room: GameRoom }
+  | { type: 'room:left' }
+  | { type: 'battle:state'; battle: BattleState; myCombatantId: string | null }
+  | { type: 'battle:word_feedback'; feedback: WordSubmitFeedback }
+  | { type: 'server:error'; message: string };

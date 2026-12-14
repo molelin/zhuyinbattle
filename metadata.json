@@ -1,0 +1,6 @@
+{
+  "name": "注音旅人：符文遠征",
+  "description": "結合注音卡池組詞（一般詞語、聖經詞語、四字成語）與《歧路旅人》風格 HD-2D 像素回合制 RPG，支援單人單角冒險與最多 4 人即時連線合作打怪及 PvP 對戰。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

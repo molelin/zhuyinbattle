@@ -1,0 +1,268 @@
+import { useState } from 'react';
+import bossAstralArchonImg from '../assets/sprites/boss_astral_archon.png';
+import bossEmberDrakeImg from '../assets/sprites/boss_ember_drake.png';
+import bossForestTreantImg from '../assets/sprites/boss_forest_treant.png';
+import heroBardImg from '../assets/sprites/hero_bard.png';
+import heroClericImg from '../assets/sprites/hero_cleric.png';
+import heroHunterImg from '../assets/sprites/hero_hunter.png';
+import heroScholarImg from '../assets/sprites/hero_scholar.png';
+import heroThiefImg from '../assets/sprites/hero_thief.png';
+import heroWarriorImg from '../assets/sprites/hero_warrior.png';
+import type { JobId } from '../shared/types.ts';
+
+interface PixelGrid {
+  rows: string[];
+  palette: Record<string, string>;
+}
+
+const HERO_HD2D_SPRITES: Record<JobId, { src: string; alt: string; rimHex: string }> = {
+  warrior: {
+    src: heroWarriorImg,
+    alt: '劍士像素立繪',
+    rimHex: 'rgba(239, 108, 77, 0.36)',
+  },
+  scholar: {
+    src: heroScholarImg,
+    alt: '學者像素立繪',
+    rimHex: 'rgba(56, 189, 248, 0.42)',
+  },
+  cleric: {
+    src: heroClericImg,
+    alt: '聖職者像素立繪',
+    rimHex: 'rgba(250, 204, 21, 0.42)',
+  },
+  hunter: {
+    src: heroHunterImg,
+    alt: '獵人像素立繪',
+    rimHex: 'rgba(52, 211, 153, 0.38)',
+  },
+  thief: {
+    src: heroThiefImg,
+    alt: '盜賊像素立繪',
+    rimHex: 'rgba(168, 85, 247, 0.42)',
+  },
+  bard: {
+    src: heroBardImg,
+    alt: '吟遊詩人像素立繪',
+    rimHex: 'rgba(244, 114, 182, 0.38)',
+  },
+};
+
+const MONSTER_HD2D_SPRITES: Record<string, { src: string; alt: string; rimHex: string }> = {
+  forest_treant: {
+    src: bossForestTreantImg,
+    alt: '苔蘚古樹王像素立繪',
+    rimHex: 'rgba(74, 222, 128, 0.42)',
+  },
+  forest_wolf: {
+    src: bossForestTreantImg,
+    alt: '森林魔物像素立繪',
+    rimHex: 'rgba(74, 222, 128, 0.38)',
+  },
+  ember_drake: {
+    src: bossEmberDrakeImg,
+    alt: '熾焰石像龍像素立繪',
+    rimHex: 'rgba(249, 115, 22, 0.46)',
+  },
+  ember_sentinel: {
+    src: bossEmberDrakeImg,
+    alt: '火山魔物像素立繪',
+    rimHex: 'rgba(249, 115, 22, 0.4)',
+  },
+  astral_archon: {
+    src: bossAstralArchonImg,
+    alt: '星界律法巨像像素立繪',
+    rimHex: 'rgba(56, 189, 248, 0.48)',
+  },
+  astral_wraith: {
+    src: bossAstralArchonImg,
+    alt: '星界魔物像素立繪',
+    rimHex: 'rgba(129, 140, 248, 0.42)',
+  },
+};
+
+const FALLBACK_JOB_SPRITES: Record<JobId, PixelGrid> = {
+  warrior: {
+    palette: { '.': '', K: '#14131c', S: '#cbd5e1', L: '#f8fafc', G: '#e0b354', R: '#c83b32', F: '#f4cba4', B: '#3b4252' },
+    rows: [
+      '......RRR.......',
+      '....KSSSSK......',
+      '...KSFFFFSK..L..',
+      '..DRKGGGGKR..S..',
+      '.DDRKBBGBKR.KGGK',
+      '.....KBBK.......',
+      '....KBB.BBK.....',
+      '....KKK.KKK.....',
+    ],
+  },
+  scholar: {
+    palette: { '.': '', K: '#14131c', H: '#3a2a24', F: '#f4cba4', B: '#2563eb', G: '#e0b354', C: '#67e8f9', T: '#7c4a24' },
+    rows: [
+      '....KHHHHK...C..',
+      '...KHFFFFHK.CGC.',
+      '..KNNBBBBNNK.T..',
+      '..KNBBGBBBNK.T..',
+      '...KBBBBBBK..T..',
+      '...KKK..KKK..T..',
+    ],
+  },
+  cleric: {
+    palette: { '.': '', K: '#14131c', H: '#d9a45b', F: '#f7d5b5', W: '#f1f5f9', G: '#eab308', B: '#38bdf8', T: '#92400e' },
+    rows: [
+      '....KWWWWK..GBG.',
+      '...KHFFFFHK..G..',
+      '..KWWWGWWWWK.T..',
+      '..KWWBGBBWWK.T..',
+      '...KWWGWWK...T..',
+      '...KKK.KKK......',
+    ],
+  },
+  hunter: {
+    palette: { '.': '', K: '#14131c', E: '#15803d', L: '#4ade80', H: '#5c3a21', F: '#f4cba4', B: '#78350f', W: '#e2e8f0' },
+    rows: [
+      '....KEEEEK....B.',
+      '...KHFFFFK..B..W',
+      '..KKEBGBBKE.B..W',
+      '...KEBBBBK...B.W',
+      '...KBK..KBK.....',
+      '...KKK..KKK.....',
+    ],
+  },
+  thief: {
+    palette: { '.': '', K: '#14131c', P: '#6d28d9', V: '#a78bfa', D: '#2e1065', F: '#f4cba4', S: '#e2e8f0', G: '#e0b354' },
+    rows: [
+      '....KPPPPK......',
+      '...KPFFFFPK.....',
+      '..KDDPVVPDDK.S..',
+      '.SKDDPGGPDDKS...',
+      '...KDDDDDDK.....',
+      '...KKK..KKK.....',
+    ],
+  },
+  bard: {
+    palette: { '.': '', K: '#14131c', R: '#be185d', P: '#f472b6', H: '#eab308', F: '#f7d5b5', G: '#f59e0b', B: '#7c2d12' },
+    rows: [
+      '....KRRRRK......',
+      '...KHFFFFHK..GG.',
+      '..KRRRGGGRK.GBG.',
+      '..KRRPGGPRK.GGG.',
+      '....KB..BK......',
+      '...KKK..KKK.....',
+    ],
+  },
+};
+
+const FALLBACK_BOSS_SPRITE: PixelGrid = {
+  palette: { '.': '', K: '#0d1410', G: '#166534', L: '#4ade80', B: '#5c3a21', E: '#34d399', Y: '#fde047' },
+  rows: [
+    '..KGGLLGGLLGGK..',
+    '.KDBBBBYBBYBBBK.',
+    '..KBBDEEEEDBBK..',
+    '..KDBBBDBBBBDK..',
+    'KDDDDK....KDDDDK',
+    'KKKKKK....KKKKKK',
+  ],
+};
+
+function renderFallbackSvg(grid: PixelGrid, size: number, flipHorizontal: boolean) {
+  const height = grid.rows.length;
+  const width = grid.rows[0]?.length ?? 16;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${width} ${height}`}
+      shapeRendering="crispEdges"
+      className="pixel-art select-none"
+      style={{
+        transform: flipHorizontal ? 'scaleX(-1)' : undefined,
+        filter: 'drop-shadow(0 8px 10px rgba(0, 0, 0, 0.72))',
+      }}
+      aria-hidden="true"
+    >
+      {grid.rows.map((row, y) =>
+        row.split('').map((ch, x) => {
+          const fill = grid.palette[ch];
+          if (!fill) return null;
+          return <rect key={`${x}_${y}`} x={x} y={y} width={1} height={1} fill={fill} />;
+        }),
+      )}
+    </svg>
+  );
+}
+
+export function HeroPixelSprite({
+  jobId,
+  size = 84,
+  facing = 'left',
+}: {
+  jobId: JobId;
+  size?: number;
+  facing?: 'left' | 'right';
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const sprite = HERO_HD2D_SPRITES[jobId] ?? HERO_HD2D_SPRITES.warrior;
+  // All 6 extracted hero HD-2D sprites naturally face RIGHT; flip horizontally when facing LEFT (PvP Blue side)
+  const flipHorizontal = facing === 'left';
+
+  if (imgFailed) {
+    return renderFallbackSvg(FALLBACK_JOB_SPRITES[jobId] ?? FALLBACK_JOB_SPRITES.warrior, size, flipHorizontal);
+  }
+
+  return (
+    <img
+      src={sprite.src}
+      alt={sprite.alt}
+      width={size}
+      height={size}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={() => setImgFailed(true)}
+      className="pixel-art select-none object-contain pointer-events-none"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        transform: flipHorizontal ? 'scaleX(-1)' : undefined,
+        filter: `drop-shadow(0 10px 10px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 6px ${sprite.rimHex})`,
+      }}
+    />
+  );
+}
+
+export function MonsterPixelSprite({
+  monsterKey,
+  size = 196,
+  facing = 'left',
+}: {
+  monsterKey: string;
+  size?: number;
+  facing?: 'left' | 'right';
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const sprite = MONSTER_HD2D_SPRITES[monsterKey] ?? MONSTER_HD2D_SPRITES.forest_treant;
+  // All 3 extracted boss HD-2D sprites naturally face LEFT toward the hero party; flip only if explicitly facing right
+  const flipHorizontal = facing === 'right';
+
+  if (imgFailed) {
+    return renderFallbackSvg(FALLBACK_BOSS_SPRITE, size, flipHorizontal);
+  }
+
+  return (
+    <img
+      src={sprite.src}
+      alt={sprite.alt}
+      width={size}
+      height={size}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={() => setImgFailed(true)}
+      className="pixel-art select-none object-contain pointer-events-none"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        transform: flipHorizontal ? 'scaleX(-1)' : undefined,
+        filter: `drop-shadow(0 14px 16px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px ${sprite.rimHex})`,
+      }}
+    />
+  );
+}
