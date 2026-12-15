@@ -153,6 +153,160 @@ class RetroSoundEngine {
     });
     this.tone(1975.53, 0.28, 'sine', 0.06, 0.18);
   }
+
+  private noiseBurst(
+    duration: number,
+    gainPeak = 0.12,
+    delay = 0,
+    filterType: BiquadFilterType = 'bandpass',
+    startFreq = 1200,
+    endFreq = 260,
+  ) {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+    }
+
+    const now = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(60, endFreq), now + duration);
+    filter.Q.setValueAtTime(1.1, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
+  public playSkillCharge(opts: { isUltimate?: boolean; isBoss?: boolean; isSupport?: boolean }) {
+    const { isUltimate = false, isBoss = false, isSupport = false } = opts;
+    if (isBoss) {
+      // Menacing dark low-end swell before Boss strikes
+      this.tone(isUltimate ? 110 : 130, isUltimate ? 0.28 : 0.18, 'sawtooth', isUltimate ? 0.13 : 0.09, 0, isUltimate ? 58 : 78);
+      this.tone(isUltimate ? 165 : 195, isUltimate ? 0.26 : 0.16, 'triangle', 0.08, 0.03, isUltimate ? 245 : 220);
+      this.noiseBurst(isUltimate ? 0.24 : 0.14, isUltimate ? 0.08 : 0.05, 0, 'lowpass', 320, 920);
+      return;
+    }
+    if (isSupport) {
+      this.tone(392, isUltimate ? 0.26 : 0.16, 'sine', 0.08, 0, 587.33);
+      this.tone(587.33, isUltimate ? 0.28 : 0.18, 'triangle', 0.08, 0.04, isUltimate ? 1046.5 : 880);
+      return;
+    }
+    if (isUltimate) {
+      // Dramatic golden rising aura hum + harmonic chime
+      this.tone(196, 0.26, 'sawtooth', 0.1, 0, 523.25);
+      this.tone(392, 0.24, 'triangle', 0.1, 0.04, 1046.5);
+      this.tone(110, 0.26, 'sine', 0.14, 0, 146.83);
+      this.noiseBurst(0.22, 0.07, 0.02, 'bandpass', 600, 2400);
+    } else {
+      // Crisp skill wind-up shimmer
+      this.tone(293.66, 0.15, 'triangle', 0.08, 0, 587.33);
+      this.tone(440, 0.14, 'sine', 0.07, 0.03, 783.99);
+    }
+  }
+
+  public playSkillImpact(opts: {
+    isUltimate?: boolean;
+    isBoss?: boolean;
+    isCrit?: boolean;
+    isAoe?: boolean;
+    isSupport?: boolean;
+    hitCount?: number;
+  }) {
+    const {
+      isUltimate = false,
+      isBoss = false,
+      isCrit = false,
+      isAoe = false,
+      isSupport = false,
+      hitCount = 1,
+    } = opts;
+
+    if (isSupport) {
+      const notes = isUltimate ? [392, 523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 783.99, 1046.5];
+      // Warm low foundation resonance + radiant chord bloom
+      this.tone(130.81, isUltimate ? 0.45 : 0.26, 'sine', isUltimate ? 0.14 : 0.09, 0, 196);
+      notes.forEach((n, i) => {
+        this.tone(n, isUltimate ? 0.28 : 0.19, 'triangle', isUltimate ? 0.11 : 0.09, i * 0.055);
+      });
+      return;
+    }
+
+    if (isBoss) {
+      const heavy = isUltimate || isAoe;
+      // Heavy sub-bass slam + roaring crunch
+      this.tone(heavy ? 92 : 108, heavy ? 0.42 : 0.28, 'sine', heavy ? 0.24 : 0.18, 0, 28);
+      this.tone(heavy ? 155 : 180, heavy ? 0.3 : 0.2, 'sawtooth', heavy ? 0.15 : 0.12, 0, 44);
+      this.noiseBurst(heavy ? 0.34 : 0.22, heavy ? 0.18 : 0.13, 0, 'lowpass', heavy ? 1100 : 900, 140);
+      if (heavy) {
+        // Secondary aftershock rumble
+        this.tone(72, 0.36, 'sine', 0.16, 0.12, 30);
+        this.noiseBurst(0.24, 0.11, 0.1, 'bandpass', 620, 180);
+      }
+      return;
+    }
+
+    const hits = Math.max(1, Math.min(5, hitCount));
+    if (hits > 1) {
+      // Staggered multi-hit rapid combo impacts + heavy finisher thud
+      for (let i = 0; i < hits; i += 1) {
+        const isLast = i === hits - 1;
+        const d = i * 0.09;
+        this.tone(isLast ? 115 : 155, isLast ? 0.28 : 0.12, 'sine', isLast ? 0.2 : 0.12, d, isLast ? 34 : 58);
+        this.tone(isLast ? 240 : 320 + i * 55, isLast ? 0.18 : 0.09, 'sawtooth', isLast ? 0.13 : 0.09, d, 72);
+        this.noiseBurst(isLast ? 0.22 : 0.1, isLast ? 0.15 : 0.09, d, 'bandpass', 1800, 320);
+      }
+      if (isUltimate || isCrit) {
+        const endDelay = (hits - 1) * 0.09 + 0.03;
+        this.tone(880, 0.16, 'triangle', 0.1, endDelay, 1318.51);
+      }
+      return;
+    }
+
+    if (isUltimate) {
+      // Massive sub-bass boom + bright heroic cleave + shockwave crackle
+      this.tone(100, 0.44, 'sine', 0.24, 0, 28);
+      this.tone(210, 0.28, 'sawtooth', 0.16, 0, 52);
+      this.noiseBurst(0.34, 0.18, 0, 'bandpass', 1650, 210);
+      this.tone(659.25, 0.15, 'square', 0.09, 0.04, 987.77);
+      this.tone(1046.5, 0.26, 'triangle', 0.11, 0.09, 1318.51);
+      // Aftershock low boom
+      this.tone(76, 0.34, 'sine', 0.15, 0.12, 32);
+    } else {
+      // Punchy mid-tier skill thud (clearly heavier than basic word hit)
+      this.tone(118, 0.24, 'sine', 0.19, 0, 38);
+      this.tone(215, 0.17, 'sawtooth', 0.13, 0, 62);
+      this.noiseBurst(0.2, 0.13, 0, 'bandpass', 1450, 260);
+      if (isCrit) {
+        this.tone(880, 0.14, 'square', 0.08, 0.03, 1174.66);
+      }
+    }
+  }
+
+  public playLambRescue() {
+    // Gentle pastoral harp-like arpeggio + joyful high sparkle chime
+    const notes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
+    const offsets = [0, 0.07, 0.14, 0.22, 0.3, 0.39];
+    notes.forEach((n, i) => {
+      this.tone(n, i >= 4 ? 0.36 : 0.16, 'triangle', 0.11, offsets[i]);
+    });
+    this.tone(1567.98, 0.38, 'sine', 0.07, 0.44);
+  }
 }
 
 export const sound = new RetroSoundEngine();

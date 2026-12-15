@@ -18,7 +18,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
     wordBonusSummary: '輸入詞彙命中弱點時，額外追加 1 層破盾！',
     accentHex: '#dc5b4b',
     maxHp: 320,
-    atk: 42,
+    atk: 44,
     skills: [
       {
         id: 'warrior_slash',
@@ -60,7 +60,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
     roleSummary: '洞察弱點、全隊集能增幅與最高單發星辰爆發。',
     wordBonusSummary: '輸入「四字成語」時觸發博學共鳴：額外獲得 +2 能量！',
     accentHex: '#4f9de8',
-    maxHp: 245,
+    maxHp: 260,
     atk: 48,
     skills: [
       {
@@ -86,10 +86,10 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'scholar_meteor',
         name: '真理隕星',
-        description: '消耗 9 能量召喚星辰轟炸並賦予 10 秒灼燒，造成最高單發元素爆發傷害！',
+        description: '消耗 8 能量召喚星辰轟炸並賦予 10 秒灼燒，造成最高單發元素爆發傷害！',
         targetType: 'all_enemies',
-        energyCost: 9,
-        powerMultiplier: 3.85,
+        energyCost: 8,
+        powerMultiplier: 3.65,
         bonusBreak: 1,
         kind: 'attack',
       },
@@ -100,7 +100,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
     name: '聖職者',
     englishName: 'Cleric',
     title: '晨曦牧者',
-    roleSummary: '全隊急救回血、遙遠的聖城 20 秒無敵守護與聖經詞彙共鳴。',
+    roleSummary: '全隊急救回血、遙遠的聖城 12 秒無敵守護與聖經詞彙共鳴。',
     wordBonusSummary: '輸入「聖經詞語」時觸發恩典共鳴：額外 +1 能量並即時微幅治療全隊！',
     accentHex: '#e0b354',
     maxHp: 270,
@@ -129,7 +129,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'cleric_aegis',
         name: '遙遠的聖城',
-        description: '消耗 8 能量為全隊大回血，並展開聖光護盾保護隊員 20 秒內不受任何傷害！',
+        description: '消耗 8 能量為全隊大回血，並展開聖光護盾保護隊員 12 秒內不受任何傷害！',
         targetType: 'all_allies',
         energyCost: 8,
         powerMultiplier: 2.5,
@@ -146,8 +146,8 @@ export const JOBS: Record<JobId, JobDefinition> = {
     roleSummary: '長詞高速充能、多段箭矢連射與擊退 Boss 行動條。',
     wordBonusSummary: '輸入 3 字以上長詞時，額外獲得 +1 能量！',
     accentHex: '#3fb984',
-    maxHp: 265,
-    atk: 44,
+    maxHp: 278,
+    atk: 46,
     skills: [
       {
         id: 'hunter_volley',
@@ -155,7 +155,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
         description: '消耗 3 能量快速射出 3 發箭矢，穩定壓低血線並削盾 1 層。',
         targetType: 'single_enemy',
         energyCost: 3,
-        powerMultiplier: 1.6,
+        powerMultiplier: 1.75,
         bonusBreak: 1,
         hitCount: 3,
         kind: 'attack',
@@ -163,20 +163,20 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'hunter_snare',
         name: '縛影狙擊',
-        description: '消耗 5 能量狙擊破盾 2 層，並擊退 Boss 行動條 35%！',
+        description: '消耗 5 能量強力狙擊破盾 2 層、賦予 8 秒破防（承傷 +20%），並擊退 Boss 行動條 35%！',
         targetType: 'single_enemy',
         energyCost: 5,
-        powerMultiplier: 1.95,
+        powerMultiplier: 2.25,
         bonusBreak: 2,
         kind: 'disrupt',
       },
       {
         id: 'hunter_rain',
         name: '星雨五連箭',
-        description: '消耗 8 能量發動 5 段暴擊箭雨，爆發與破盾兼備！',
+        description: '消耗 8 能量發動 5 段高暴擊箭雨，對破防目標造成 2.05 倍爆發重創！',
         targetType: 'all_enemies',
         energyCost: 8,
-        powerMultiplier: 3.45,
+        powerMultiplier: 3.6,
         bonusBreak: 2,
         hitCount: 5,
         kind: 'attack',
@@ -241,7 +241,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'bard_charge',
         name: '讚美詩',
-        description: '消耗 3 能量替其他隊友即時回復 +2 能量（無其他存活隊友時轉為音波打擊、自身回血與 12 秒增傷）！',
+        description: '消耗 3 能量替其他隊友即時回復 +2 能量（無其他存活隊友時轉為音波打擊、自身回血與 10 秒增傷）！',
         targetType: 'all_allies',
         energyCost: 3,
         powerMultiplier: 1.0,

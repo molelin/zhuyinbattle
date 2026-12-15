@@ -87,9 +87,13 @@ export interface ActiveSkillVfx {
   skillName: string;
   isAoe: boolean;
   isUltimate: boolean;
+  isHeavy: boolean;
   isCrit: boolean;
   triggeredBreak: boolean;
   isSupport: boolean;
+  hitCount: number;
+  impactDelayMs: number;
+  totalDurationMs: number;
 }
 
 interface BattleStageVfxProps {
@@ -98,6 +102,7 @@ interface BattleStageVfxProps {
   hasTopHud?: boolean;
   wordVfxList: ActiveWordVfx[];
   skillVfx: ActiveSkillVfx | null;
+  skillImpactReady?: boolean;
 }
 
 const AMBIENT_PARTICLES = [
@@ -129,6 +134,7 @@ const JET_OFFSETS = [
 export function deriveSkillVfx(
   anim: ActionAnimation,
   combatants: Combatant[],
+  bossPhase: 1 | 2 = 1,
 ): ActiveSkillVfx {
   const actor = combatants.find((c) => c.id === anim.actorId);
   const actorIsMonster = Boolean(actor?.isMonster);
@@ -144,6 +150,18 @@ export function deriveSkillVfx(
       return target && target.team === actorTeam;
     });
 
+  const jobSkill =
+    !actorIsMonster && actor?.jobId && anim.skillId
+      ? JOBS[actor.jobId].skills.find((s) => s.id === anim.skillId)
+      : undefined;
+
+  const isUltimate = Boolean(anim.isUltimate);
+  const isAoe = Boolean(anim.isAoe);
+  const isHeavy = isUltimate || (actorIsMonster && (isAoe || bossPhase === 2));
+  const hitCount = jobSkill?.hitCount ?? (actorIsMonster && isAoe ? 2 : 1);
+  const impactDelayMs = isHeavy ? 230 : 145;
+  const totalDurationMs = isHeavy ? 1860 : 1460;
+
   return {
     id: anim.id,
     actorId: anim.actorId,
@@ -154,11 +172,15 @@ export function deriveSkillVfx(
     direction,
     skillId: anim.skillId,
     skillName: anim.skillName,
-    isAoe: Boolean(anim.isAoe),
-    isUltimate: Boolean(anim.isUltimate),
+    isAoe,
+    isUltimate,
+    isHeavy,
     isCrit: Boolean(anim.isCrit),
     triggeredBreak: anim.triggeredBreak,
     isSupport,
+    hitCount,
+    impactDelayMs,
+    totalDurationMs,
   };
 }
 
@@ -1085,6 +1107,7 @@ export function BattleStageVfx({
   hasTopHud = false,
   wordVfxList,
   skillVfx,
+  skillImpactReady = true,
 }: BattleStageVfxProps) {
   useEffect(() => {
     preloadVfxAssets();
@@ -1188,61 +1211,209 @@ export function BattleStageVfx({
         );
       })}
 
-      {/* Active Job Skill & Boss Counterattack VFX */}
+      {/* Active Job Skill & Boss Counterattack VFX (3-beat: Charge -> Hit-Stop Impact -> Aftershock) */}
       {skillVfx && (
         <div key={skillVfx.id} className="absolute inset-0">
-          {/* Brief Bright Screen Flash on Critical Skill Hit */}
-          {skillVfx.isCrit && !skillVfx.isSupport && (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-radial from-[#fef08a]/50 via-[#ef4444]/16 to-transparent animate-vfx-crit-flash"
-            />
+          {/* Cinematic Spotlight Vignette & Slim Letterbox Bars on Hero Ultimates & Boss Heavy / Phase 2 Strikes */}
+          {skillVfx.isHeavy && (
+            <>
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 animate-ultimate-vignette"
+                style={{
+                  background: skillVfx.actorIsMonster
+                    ? 'radial-gradient(ellipse at center, rgba(15,6,12,0.18) 28%, rgba(45,6,18,0.72) 100%)'
+                    : 'radial-gradient(ellipse at center, rgba(12,16,28,0.14) 30%, rgba(7,10,20,0.68) 100%)',
+                }}
+              />
+              <div
+                aria-hidden="true"
+                className={`absolute inset-x-0 top-0 h-3.5 sm:h-4.5 z-20 animate-ultimate-letterbox-top border-b ${
+                  skillVfx.actorIsMonster
+                    ? 'bg-[#120409] border-[#fb7185]/45'
+                    : 'bg-[#070a12] border-[#facc15]/45'
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className={`absolute inset-x-0 bottom-0 h-3.5 sm:h-4.5 z-20 animate-ultimate-letterbox-bottom border-t ${
+                  skillVfx.actorIsMonster
+                    ? 'bg-[#120409] border-[#fb7185]/45'
+                    : 'bg-[#070a12] border-[#facc15]/45'
+                }`}
+              />
+            </>
           )}
 
-          {/* Skill Cut-In Banner cleanly placed below Top Boss/PvP HUD to avoid any overlap */}
+          {/* Beat 1: Caster Anticipation Charge-Up Sigil before impact snaps */}
+          {!skillImpactReady && (
+            <div
+              aria-hidden="true"
+              className={`absolute top-1/2 -translate-y-1/2 flex items-center justify-center ${
+                skillVfx.direction === 'right' ? 'left-[14%] sm:left-[18%]' : 'right-[12%] sm:right-[16%]'
+              }`}
+            >
+              <div
+                className={`rounded-full border-dashed animate-skill-charge-implode ${
+                  skillVfx.isHeavy ? 'w-44 h-44 border-[3px]' : 'w-32 h-32 border-2'
+                }`}
+                style={{
+                  borderColor: skillVfx.actorIsMonster
+                    ? '#fb7185'
+                    : skillVfx.isUltimate
+                      ? '#facc15'
+                      : skillVfx.isSupport
+                        ? '#34d399'
+                        : '#38bdf8',
+                  boxShadow: skillVfx.actorIsMonster
+                    ? '0 0 28px rgba(251,113,133,0.75)'
+                    : skillVfx.isUltimate
+                      ? '0 0 32px rgba(250,204,21,0.85)'
+                      : '0 0 20px rgba(56,189,248,0.65)',
+                }}
+              />
+              <div
+                className={`absolute rounded-full blur-md animate-skill-charge-core ${
+                  skillVfx.isHeavy ? 'w-28 h-28' : 'w-20 h-20'
+                }`}
+                style={{
+                  background: skillVfx.actorIsMonster
+                    ? 'radial-gradient(circle, rgba(254,205,211,0.9) 0%, rgba(225,29,72,0.5) 55%, transparent 75%)'
+                    : skillVfx.isUltimate
+                      ? 'radial-gradient(circle, rgba(254,249,195,0.95) 0%, rgba(250,204,21,0.55) 55%, transparent 75%)'
+                      : skillVfx.isSupport
+                        ? 'radial-gradient(circle, rgba(209,250,229,0.9) 0%, rgba(52,211,153,0.45) 55%, transparent 75%)'
+                        : 'radial-gradient(circle, rgba(224,242,254,0.9) 0%, rgba(56,189,248,0.45) 55%, transparent 75%)',
+                }}
+              />
+            </div>
+          )}
+
+          {/* Skill / Boss Cut-In Banner cleanly placed below Top HUD */}
           <div
             className={`absolute left-1/2 -translate-x-1/2 z-30 ${
               hasTopHud ? 'top-[6.1rem] sm:top-[6.4rem]' : 'top-3'
             }`}
           >
             <div
-              className={`animate-cutin px-4 py-1.5 rounded-md border font-display font-black text-sm sm:text-base tracking-wide whitespace-nowrap shadow-[0_8px_24px_rgba(0,0,0,0.7)] ${
+              className={`${
+                skillVfx.isHeavy
+                  ? 'animate-cutin-ultimate px-5 py-2 text-base sm:text-lg border-2'
+                  : 'animate-cutin px-4 py-1.5 text-sm sm:text-base border'
+              } rounded-md font-display font-black tracking-wide whitespace-nowrap flex items-center gap-2 shadow-[0_10px_28px_rgba(0,0,0,0.78)] ${
                 skillVfx.actorIsMonster
-                  ? 'bg-[#3b0f1b]/95 border-[#fb7185] text-[#fecdd3]'
+                  ? skillVfx.isHeavy
+                    ? 'bg-gradient-to-r from-[#3a0a16]/95 via-[#581124]/95 to-[#3a0a16]/95 border-[#fb7185] text-[#ffe4e6] shadow-[0_0_28px_rgba(251,113,133,0.45)]'
+                    : 'bg-[#3b0f1b]/95 border-[#fb7185] text-[#fecdd3]'
                   : skillVfx.isUltimate || skillVfx.triggeredBreak
-                    ? 'bg-[#36260b]/95 border-[#facc15] text-[#fef08a]'
+                    ? 'bg-gradient-to-r from-[#2e1f07]/95 via-[#4b340c]/95 to-[#2e1f07]/95 border-[#facc15] text-[#fef9c3] shadow-[0_0_30px_rgba(250,204,21,0.45)]'
                     : skillVfx.isSupport
                       ? 'bg-[#0e2d24]/95 border-[#34d399] text-[#a7f3d0]'
                       : 'bg-[#12243b]/95 border-[#38bdf8] text-[#e0f2fe]'
               }`}
             >
-              {skillVfx.actorName} · {skillVfx.skillName}
+              {skillVfx.isHeavy && (
+                <span
+                  className={`text-[10px] sm:text-xs font-mono font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                    skillVfx.actorIsMonster
+                      ? 'bg-[#e11d48] text-white'
+                      : 'bg-[#facc15] text-[#11131a]'
+                  }`}
+                >
+                  {skillVfx.actorIsMonster ? '強襲' : '奧義'}
+                </span>
+              )}
+              <span>
+                {skillVfx.actorName} · {skillVfx.skillName}
+              </span>
             </div>
           </div>
 
-          {skillVfx.actorIsMonster ? (
-            <BossAttackVfx vfx={skillVfx} />
-          ) : (
-            <HeroSkillVfx vfx={skillVfx} />
-          )}
-
-          {/* Extra Pixel Shield Shatter Burst on BREAK! */}
-          {skillVfx.triggeredBreak && (
-            <div
-              className={`absolute top-1/2 -translate-y-1/2 ${
-                skillVfx.direction === 'right' ? 'right-[16%]' : 'left-[16%]'
-              }`}
-            >
-              <div className="absolute left-1/2 top-1/2 w-44 h-44 sm:w-52 sm:h-52 animate-vfx-shield-break">
-                <ChromaCombatVfxImg
-                  assetKey="shield_break"
-                  className="w-full h-full"
-                  style={{ filter: 'drop-shadow(0 0 24px rgba(56,189,248,0.95))' }}
+          {/* Beat 2 & 3: Synchronized Impact Flash + Main Skill VFX + Heavy Shockwave Rings */}
+          {skillImpactReady && (
+            <>
+              {/* Crisp Hit-Stop Impact Flash on attack / ultimate / boss heavy */}
+              {(!skillVfx.isSupport || skillVfx.isUltimate) && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-0 animate-hitstop-flash ${
+                    skillVfx.actorIsMonster
+                      ? skillVfx.isHeavy
+                        ? 'bg-radial from-[#fda4af]/65 via-[#e11d48]/28 to-transparent'
+                        : 'bg-radial from-[#fecdd3]/42 via-[#e11d48]/14 to-transparent'
+                      : skillVfx.isUltimate
+                        ? 'bg-radial from-[#fef9c3]/75 via-[#facc15]/32 to-transparent'
+                        : skillVfx.isCrit
+                          ? 'bg-radial from-[#fef08a]/55 via-[#ef4444]/18 to-transparent'
+                          : 'bg-radial from-[#e0f2fe]/38 via-[#38bdf8]/12 to-transparent'
+                  }`}
                 />
-              </div>
-              <div className="w-40 h-40 rounded-full border-[6px] border-[#fef08a] shadow-[0_0_40px_#facc15] animate-shockwave" />
-              <ParticleBurst color="#facc15" count={12} />
-            </div>
+              )}
+
+              {skillVfx.actorIsMonster ? (
+                <BossAttackVfx vfx={skillVfx} />
+              ) : (
+                <HeroSkillVfx vfx={skillVfx} />
+              )}
+
+              {/* Dual Expanding Heavy Shockwave Ring at Target Zone on Ultimates / Boss Strikes / Heavy Attacks */}
+              {!skillVfx.isSupport && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute top-1/2 -translate-y-1/2 flex items-center justify-center ${
+                    skillVfx.direction === 'right' ? 'right-[16%]' : 'left-[16%]'
+                  }`}
+                >
+                  <div
+                    className={`rounded-full animate-heavy-shockwave ${
+                      skillVfx.isHeavy ? 'w-44 h-44' : 'w-32 h-32'
+                    }`}
+                    style={{
+                      borderStyle: 'solid',
+                      borderColor: skillVfx.actorIsMonster
+                        ? '#fb7185'
+                        : skillVfx.isUltimate
+                          ? '#facc15'
+                          : '#38bdf8',
+                      boxShadow: skillVfx.actorIsMonster
+                        ? '0 0 34px rgba(251,113,133,0.8)'
+                        : skillVfx.isUltimate
+                          ? '0 0 38px rgba(250,204,21,0.85)'
+                          : '0 0 22px rgba(56,189,248,0.65)',
+                    }}
+                  />
+                  {skillVfx.isHeavy && (
+                    <div
+                      className="absolute w-36 h-36 rounded-full animate-heavy-shockwave"
+                      style={{
+                        animationDelay: '105ms',
+                        borderStyle: 'solid',
+                        borderColor: skillVfx.actorIsMonster ? '#ffe4e6' : '#fef9c3',
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Extra Pixel Shield Shatter Burst on BREAK! */}
+              {skillVfx.triggeredBreak && (
+                <div
+                  className={`absolute top-1/2 -translate-y-1/2 ${
+                    skillVfx.direction === 'right' ? 'right-[16%]' : 'left-[16%]'
+                  }`}
+                >
+                  <div className="absolute left-1/2 top-1/2 w-44 h-44 sm:w-52 sm:h-52 animate-vfx-shield-break">
+                    <ChromaCombatVfxImg
+                      assetKey="shield_break"
+                      className="w-full h-full"
+                      style={{ filter: 'drop-shadow(0 0 24px rgba(56,189,248,0.95))' }}
+                    />
+                  </div>
+                  <div className="w-40 h-40 rounded-full border-[6px] border-[#fef08a] shadow-[0_0_40px_#facc15] animate-shockwave" />
+                  <ParticleBurst color="#facc15" count={14} />
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

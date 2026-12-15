@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Award,
   BookOpen,
-  Palette,
-  Shield,
-  Sparkles,
+  HelpCircle,
+  Music,
+  Settings,
   Swords,
   Trophy,
   Users,
@@ -15,14 +14,12 @@ import { AchievementsModal, type AchievementsTab } from './components/Achievemen
 import { AchievementToastStack } from './components/AchievementToast.tsx';
 import { BattleArena } from './components/BattleArena.tsx';
 import { CompendiumModal } from './components/CompendiumModal.tsx';
-import { Hd2dAvatarButton } from './components/Hd2dAvatarButton.tsx';
+import { HowToPlayModal } from './components/HowToPlayModal.tsx';
 import { MultiplayerHubView } from './components/MultiplayerHubView.tsx';
-import { HeroPixelSprite } from './components/PixelSprites.tsx';
+import { SettingsModal } from './components/SettingsModal.tsx';
 import { SoloSetupView } from './components/SoloSetupView.tsx';
 import { useAchievements } from './hooks/useAchievements.ts';
 import { useMultiplayer } from './hooks/useMultiplayer.ts';
-import { ACHIEVEMENTS, getPoolSkinTheme, getTitleDef } from './shared/achievements.ts';
-import { JOBS } from './shared/jobs.ts';
 import {
   advanceBattleTick,
   castHeroSkill,
@@ -41,6 +38,7 @@ import type {
   WordSubmitFeedback,
   WordVerificationResult,
 } from './shared/types.ts';
+import { bgm, type BgmIntensity, type BgmTrackId } from './utils/bgm.ts';
 import { sound } from './utils/sound.ts';
 import { TITLE_VISTA_IMAGE } from './utils/stageAssets.ts';
 import {
@@ -69,15 +67,15 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>(initialUrlRoomCode ? 'multiplayer' : 'title');
   const [mpInitialMode, setMpInitialMode] = useState<'coop' | 'pvp'>('coop');
   const [showCompendium, setShowCompendium] = useState(false);
+  const [showHowToPlay, setShowHowToPlay] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [achievementsModalTab, setAchievementsModalTab] = useState<AchievementsTab | null>(null);
   const [muted, setMuted] = useState(sound.isMuted());
+  const [bgmEnabled, setBgmEnabled] = useState(() => bgm.isEnabled());
   const [heroImgError, setHeroImgError] = useState(false);
-  const [featuredJobId, setFeaturedJobId] = useState<JobId>('warrior');
 
   // Adventure Achievements, Rare Traveler Titles & Special Zhuyin Pool Skins
   const achievements = useAchievements();
-  const equippedTitle = getTitleDef(achievements.profile.equippedTitleId);
-  const equippedPoolSkin = getPoolSkinTheme(achievements.profile.equippedPoolSkinId);
 
   const openAchievements = (tab: AchievementsTab = 'achievements') => {
     setAchievementsModalTab(tab);
@@ -112,6 +110,72 @@ export default function App() {
         ? mp.battle
         : null;
   const activeMyCombatantId = screen === 'solo_battle' ? 'solo_hero' : mp.myCombatantId;
+
+  const currentBgmScene = useMemo<{
+    track: BgmTrackId;
+    intensity: BgmIntensity;
+    paused: boolean;
+  }>(() => {
+    if (!activeBattle) {
+      return { track: 'title', intensity: 'normal', paused: false };
+    }
+
+    const me = activeBattle.combatants.find((c) => c.id === activeMyCombatantId);
+
+    if (activeBattle.status === 'victory') {
+      if (
+        activeBattle.mode === 'pvp' &&
+        me &&
+        activeBattle.winnerTeam &&
+        activeBattle.winnerTeam !== me.team
+      ) {
+        return { track: 'defeat', intensity: 'normal', paused: false };
+      }
+      return { track: 'victory', intensity: 'normal', paused: false };
+    }
+
+    if (activeBattle.status === 'defeat') {
+      return { track: 'defeat', intensity: 'normal', paused: false };
+    }
+
+    const track: BgmTrackId =
+      activeBattle.mode === 'pvp' ? 'pvp' : activeBattle.stageId;
+
+    const opponents = activeBattle.combatants.filter((c) =>
+      activeBattle.mode === 'pvp' ? (me ? c.team !== me.team : c.team === 'blue') : c.isMonster,
+    );
+    const hasBrokenOpponent = opponents.some((c) => c.alive && c.isBroken);
+    const isPhase2Escalation =
+      (activeBattle.mode !== 'pvp' && activeBattle.bossPhase === 2) ||
+      (activeBattle.mode === 'pvp' && activeBattle.timeRemainingMs <= 60_000);
+
+    const intensity: BgmIntensity = hasBrokenOpponent
+      ? 'break'
+      : isPhase2Escalation
+        ? 'phase2'
+        : 'normal';
+
+    return {
+      track,
+      intensity,
+      paused: activeBattle.paused,
+    };
+  }, [activeBattle, activeMyCombatantId]);
+
+  useEffect(() => {
+    bgm.syncScene(currentBgmScene);
+  }, [currentBgmScene]);
+
+  const handleToggleBgm = () => {
+    sound.playCursor();
+    setBgmEnabled(bgm.toggle());
+  };
+
+  const handleToggleSfx = () => {
+    setMuted(sound.toggleMute());
+  };
+
+  const currentBgmLabel = bgm.getTrackLabel(currentBgmScene.track);
 
   const activeWordFeedback =
     screen === 'solo_battle' ? soloWordFeedback : mp.wordFeedback;
@@ -344,6 +408,11 @@ export default function App() {
           poolSkinId={achievements.profile.equippedPoolSkinId}
           battleNewUnlocks={achievements.battleNewUnlocks}
           onOpenAchievements={openAchievements}
+          bgmEnabled={bgmEnabled}
+          bgmTrackLabel={currentBgmLabel}
+          onToggleBgm={handleToggleBgm}
+          sfxMuted={muted}
+          onToggleSfx={handleToggleSfx}
         />
         {showCompendium && (
           <CompendiumModal onClose={() => setShowCompendium(false)} />
@@ -392,6 +461,11 @@ export default function App() {
           poolSkinId={achievements.profile.equippedPoolSkinId}
           battleNewUnlocks={achievements.battleNewUnlocks}
           onOpenAchievements={openAchievements}
+          bgmEnabled={bgmEnabled}
+          bgmTrackLabel={currentBgmLabel}
+          onToggleBgm={handleToggleBgm}
+          sfxMuted={muted}
+          onToggleSfx={handleToggleSfx}
         />
         {showCompendium && (
           <CompendiumModal onClose={() => setShowCompendium(false)} />
@@ -413,7 +487,203 @@ export default function App() {
     );
   }
 
-  // ==================== SHARED 3-ZONE TOP BAR FOR MENU VIEWS ====================
+  // ==================== IMMERSIVE FULL-SCREEN TITLE VIEW ====================
+  if (screen === 'title') {
+    return (
+      <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between bg-[#0e1017] text-[#f3efe6]">
+        {/* Full-Bleed Existing HD-2D Background Vista */}
+        <div className="absolute inset-0 pointer-events-none">
+          {!heroImgError && (
+            <img
+              src={TITLE_VISTA_IMAGE}
+              alt="注音旅人 HD-2D 像素奇幻山谷"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgError(true)}
+              className="w-full h-full object-cover object-center opacity-80"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0e1017]/65 via-[#0e1017]/28 to-[#0e1017]/88" />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse at center, rgba(14,16,23,0.48) 0%, rgba(14,16,23,0.18) 55%, rgba(14,16,23,0.72) 100%)',
+            }}
+          />
+        </div>
+
+        {/* Top-Right Compact Utility Icon Bar (Icon + 2-char label, zero subtitles) */}
+        <header className="relative z-20 w-full px-4 sm:px-6 pt-4 sm:pt-5 flex items-center justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                setShowHowToPlay(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md bg-[#0e1017]/75 backdrop-blur-md border border-[#e0b354]/45 text-xs font-semibold text-[#fde68a] hover:bg-[#1a1f2e]/90 hover:border-[#e0b354] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="玩法說明"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#e0b354]" />
+              <span>玩法</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                setShowCompendium(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md bg-[#0e1017]/75 backdrop-blur-md border border-[#3a4256]/80 text-xs font-medium text-[#e2d8c5] hover:bg-[#1a1f2e]/90 hover:border-[#e0b354] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="詞庫圖鑑"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>圖鑑</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                openAchievements('achievements');
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md bg-[#0e1017]/75 backdrop-blur-md border border-[#3a4256]/80 text-xs font-medium text-[#e2d8c5] hover:bg-[#1a1f2e]/90 hover:border-[#e0b354] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="冒險成就"
+            >
+              <Trophy className="w-3.5 h-3.5 text-[#e0b354]" />
+              <span>成就</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                setShowSettings(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md bg-[#0e1017]/75 backdrop-blur-md border border-[#3a4256]/80 text-xs font-medium text-[#e2d8c5] hover:bg-[#1a1f2e]/90 hover:border-[#e0b354] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="旅人設定"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>設定</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleBgm}
+              title={
+                bgmEnabled
+                  ? `關閉音樂（${currentBgmLabel}）`
+                  : `開啟音樂（${currentBgmLabel}）`
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md bg-[#0e1017]/75 backdrop-blur-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                bgmEnabled
+                  ? 'border-[#e0b354]/45 text-[#f3e5c0] hover:border-[#e0b354] hover:text-white'
+                  : 'border-[#3a4256]/80 text-[#9ea6b8] hover:border-[#e0b354] hover:text-white'
+              }`}
+            >
+              <Music className={`w-3.5 h-3.5 ${bgmEnabled ? 'text-[#e0b354]' : 'opacity-60'}`} />
+              <span>音樂</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleSfx}
+              title={muted ? '開啟音效' : '關閉音效'}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md bg-[#0e1017]/75 backdrop-blur-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !muted
+                  ? 'border-[#3a4256]/80 text-[#e2d8c5] hover:border-[#e0b354] hover:text-white'
+                  : 'border-[#3a4256]/80 text-[#9ea6b8] hover:border-[#e0b354] hover:text-white'
+              }`}
+            >
+              {muted ? <VolumeX className="w-3.5 h-3.5 opacity-60" /> : <Volume2 className="w-3.5 h-3.5" />}
+              <span>音效</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Center Focal Anchor: Main Title + Two Primary Action Buttons */}
+        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 py-10 text-center">
+          <h1
+            className="font-display text-4xl sm:text-6xl lg:text-[4.25rem] font-black tracking-[0.12em] text-[#f8f3e6] leading-tight [text-wrap:balance]"
+            style={{
+              textShadow:
+                '0 4px 28px rgba(0,0,0,0.85), 0 0 42px rgba(224,179,84,0.38)',
+            }}
+          >
+            注音旅人
+            <span className="block sm:inline text-[#e0b354]">：符文遠征</span>
+          </h1>
+
+          <div className="mt-10 sm:mt-12 flex flex-col sm:flex-row items-center justify-center gap-4 w-full max-w-md sm:max-w-none">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playBoost(1);
+                setScreen('solo_setup');
+              }}
+              className="w-full sm:w-52 inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-lg bg-[#e0b354] text-[#11131a] font-display font-bold text-lg tracking-wider hover:bg-[#f2ca70] hover:-translate-y-0.5 shadow-[0_12px_36px_rgba(224,179,84,0.38)] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Swords className="w-5 h-5" />
+              <span>單人冒險</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                setMpInitialMode('coop');
+                setScreen('multiplayer');
+              }}
+              className="w-full sm:w-52 inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-lg bg-[#141926]/88 backdrop-blur-md border border-[#e0b354]/65 text-[#f8f3e6] font-display font-bold text-lg tracking-wider hover:bg-[#1e2638]/95 hover:border-[#f2ca70] hover:-translate-y-0.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Users className="w-5 h-5 text-[#e0b354]" />
+              <span>多人連線</span>
+            </button>
+          </div>
+        </main>
+
+        {/* Quiet Bottom Spacer for Vertical Optical Balance */}
+        <div className="h-8 sm:h-12 shrink-0" aria-hidden="true" />
+
+        {showHowToPlay && (
+          <HowToPlayModal onClose={() => setShowHowToPlay(false)} />
+        )}
+        {showSettings && (
+          <SettingsModal
+            nickname={nickname}
+            onNicknameChange={updateNickname}
+            equippedTitleId={achievements.profile.equippedTitleId}
+            equippedPoolSkinId={achievements.profile.equippedPoolSkinId}
+            bgmEnabled={bgmEnabled}
+            bgmTrackLabel={currentBgmLabel}
+            onToggleBgm={handleToggleBgm}
+            sfxMuted={muted}
+            onToggleSfx={handleToggleSfx}
+            onOpenAchievements={openAchievements}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+        {showCompendium && (
+          <CompendiumModal onClose={() => setShowCompendium(false)} />
+        )}
+        {achievementsModalTab && (
+          <AchievementsModal
+            achievements={achievements}
+            nickname={nickname}
+            initialTab={achievementsModalTab}
+            onClose={() => setAchievementsModalTab(null)}
+          />
+        )}
+        <AchievementToastStack
+          toasts={achievements.toasts}
+          onDismiss={achievements.dismissToast}
+          onOpenAchievements={() => openAchievements('achievements')}
+        />
+      </div>
+    );
+  }
+
+  // ==================== SHARED 3-ZONE TOP BAR FOR SETUP & LOBBY VIEWS ====================
   return (
     <div className="min-h-screen flex flex-col bg-[#0e1017] text-[#f3efe6]">
       <header className="sticky top-0 z-40 border-b border-[#e0b354]/20 bg-[#0e1017]/92 backdrop-blur-md">
@@ -433,19 +703,6 @@ export default function App() {
 
           {/* Zone 2: Clean Single-Line Nav Links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#b5ae9f]">
-            <button
-              type="button"
-              onClick={() => {
-                sound.playCursor();
-                if (mp.room) mp.leaveRoom();
-                setScreen('title');
-              }}
-              className={`hover:text-[#f3efe6] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                screen === 'title' ? 'text-[#e0b354] underline underline-offset-8' : ''
-              }`}
-            >
-              旅人起點
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -482,7 +739,7 @@ export default function App() {
                 achievementsModalTab ? 'text-[#e0b354] underline underline-offset-8' : ''
               }`}
             >
-              冒險成就
+              成就
             </button>
             <button
               type="button"
@@ -492,19 +749,32 @@ export default function App() {
               }}
               className="hover:text-[#f3efe6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              詞庫圖鑑
+              圖鑑
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                setShowHowToPlay(true);
+              }}
+              className="hover:text-[#f3efe6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              玩法
             </button>
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Settings Shortcut */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setMuted(sound.toggleMute())}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[#3a4256] text-xs font-medium text-[#e2d8c5] hover:border-[#e0b354] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => {
+                sound.playCursor();
+                setShowSettings(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#3a4256] text-xs font-medium text-[#e2d8c5] hover:border-[#e0b354] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span>{muted ? '音效關閉' : '音效開啟'}</span>
+              <Settings className="w-3.5 h-3.5 text-[#e0b354]" />
+              <span>設定</span>
             </button>
           </div>
         </div>
@@ -539,273 +809,26 @@ export default function App() {
             }}
           />
         )}
-
-        {screen === 'title' && (
-          <main>
-            {/* Full-Bleed HD-2D Hero Section */}
-            <section className="relative overflow-hidden border-b border-[#e0b354]/25">
-              <div className="relative max-w-[1320px] mx-auto px-5 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-                {/* Background Vista Layer */}
-                <div className="absolute inset-0 -mx-20 pointer-events-none">
-                  {!heroImgError && (
-                    <img
-                      src={TITLE_VISTA_IMAGE}
-                      alt="注音旅人 HD-2D 像素奇幻山谷"
-                      referrerPolicy="no-referrer"
-                      onError={() => setHeroImgError(true)}
-                      className="w-full h-full object-cover object-center opacity-55"
-                    />
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#0e1017] via-[#0e1017]/82 to-[#0e1017]/40" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0e1017] via-transparent to-[#0e1017]/50" />
-                </div>
-
-                {/* Left: Title Typography & Nickname + Modes */}
-                <div className="relative z-10 lg:col-span-7">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#e0b354] tracking-widest">
-                    <span>HD-2D 像素即時蓄能 Boss 討伐</span>
-                    <span aria-hidden="true">·</span>
-                    <span>每關 3 分鐘單一首領</span>
-                    <span aria-hidden="true">·</span>
-                    <span>1–4 人連線</span>
-                  </div>
-
-                  <h1 className="mt-4 font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-black text-[#f3efe6] leading-[1.16] tracking-wide [text-wrap:balance]">
-                    連打注音蓄能破防，
-                    <span className="text-[#e0b354]">三分鐘討伐巨獸</span>
-                  </h1>
-
-                  <p className="mt-4 text-base text-[#d2cab9] max-w-xl leading-relaxed">
-                    不須等待回合！全程持續從個人注音池輸入詞彙（即時對接教育部辭典與和合本聖經），每打對一詞立即累積 0–10 整數能量、解鎖 +1 個新注音符號並擊破 Boss 弱點護盾，隨時點選六大職業技能爆發討伐！
-                  </p>
-
-                  {/* Nickname Input + Equipped Rare Title & Armory Access */}
-                  <div className="mt-6 flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-2.5 bg-[#141824]/95 border border-[#4a3f2b] rounded-md px-3.5 py-2">
-                      <span className="text-xs text-[#a6a092] whitespace-nowrap">旅人稱號</span>
-                      <input
-                        type="text"
-                        value={nickname}
-                        onChange={(e) => updateNickname(e.target.value)}
-                        placeholder="輸入暱稱"
-                        maxLength={14}
-                        className="bg-transparent text-sm font-semibold text-[#f3efe6] focus:outline-none w-28"
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playCursor();
-                        openAchievements('titles');
-                      }}
-                      className="inline-flex items-center gap-2 bg-[#141824]/95 border border-[#4a3f2b] hover:border-[#e0b354] rounded-md px-3.5 py-2 text-xs transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Award className="w-3.5 h-3.5 shrink-0" style={{ color: equippedTitle.colorHex }} />
-                      <span
-                        className="font-display font-bold"
-                        style={{
-                          color: equippedTitle.colorHex,
-                          textShadow: `0 0 10px ${equippedTitle.glowHex}`,
-                        }}
-                      >
-                        《{equippedTitle.name}》
-                      </span>
-                      <span aria-hidden="true" className="text-[#475569]">·</span>
-                      <Palette className="w-3.5 h-3.5 shrink-0" style={{ color: equippedPoolSkin.accentHex }} />
-                      <span className="text-[#cbd5e1]">{equippedPoolSkin.name}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playCursor();
-                        openAchievements('achievements');
-                      }}
-                      className="inline-flex items-center gap-1.5 text-xs text-[#fde68a] hover:text-white underline underline-offset-4 cursor-pointer whitespace-nowrap"
-                    >
-                      <Trophy className="w-3.5 h-3.5 text-[#e0b354]" />
-                      <span className="font-mono tabular-nums">
-                        成就 {achievements.profile.unlockedIds.length}/{ACHIEVEMENTS.length}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* Primary Action Entry Points */}
-                  <div className="mt-7 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playBoost(1);
-                        setScreen('solo_setup');
-                      }}
-                      className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-[#e0b354] text-[#11131a] font-bold text-sm hover:bg-[#f2ca70] shadow-[0_0_26px_rgba(224,179,84,0.32)] transition-all cursor-pointer whitespace-nowrap"
-                    >
-                      <Swords className="w-4 h-4" />
-                      單人首領挑戰
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playCursor();
-                        setMpInitialMode('coop');
-                        setScreen('multiplayer');
-                      }}
-                      className="inline-flex items-center gap-2 px-5 py-3 rounded-md bg-[#181e2c]/95 border border-[#e0b354]/55 text-[#f3efe6] font-semibold text-sm hover:border-[#e0b354] hover:bg-[#20283a] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Users className="w-4 h-4 text-[#e0b354]" />
-                      多人合作討伐（2–4人）
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playCursor();
-                        setMpInitialMode('pvp');
-                        setScreen('multiplayer');
-                      }}
-                      className="inline-flex items-center gap-2 px-5 py-3 rounded-md bg-[#1c1622]/95 border border-[#fb7185]/45 text-[#fecdd3] font-semibold text-sm hover:border-[#fb7185] hover:bg-[#2a1a24] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Shield className="w-4 h-4 text-[#fb7185]" />
-                      多人即時競技場
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right: Six Pixel Travelers Showcase */}
-                <div className="relative z-10 lg:col-span-5 hd2d-panel rounded-lg p-5">
-                  <div className="flex items-center justify-between border-b border-[#e0b354]/20 pb-3 mb-4">
-                    <span className="font-display text-base font-bold text-[#e0b354]">
-                      六大旅人職業陣容
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowCompendium(true)}
-                      className="inline-flex items-center gap-1 text-xs text-[#cbd5e1] hover:text-[#e0b354] cursor-pointer"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      即時辭典＆聖經查詢
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3">
-                    {(
-                      [
-                        { id: 'warrior', name: '劍士', note: '破甲斬與聖壁' },
-                        { id: 'scholar', name: '學者', note: '成語額外 +2 能量' },
-                        { id: 'cleric', name: '聖職者', note: '遙遠的聖城無敵' },
-                        { id: 'hunter', name: '獵人', note: '擊退 Boss 行動條' },
-                        { id: 'thief', name: '盜賊', note: '2 費速攻破甲' },
-                        { id: 'bard', name: '吟遊詩人', note: '讚美詩與普天頌讚' },
-                      ] as const
-                    ).map((item) => {
-                      const jobInfo = JOBS[item.id];
-                      const active = featuredJobId === item.id;
-                      return (
-                        <Hd2dAvatarButton
-                          key={item.id}
-                          accentHex={jobInfo.accentHex}
-                          active={active}
-                          onClick={() => {
-                            sound.playCursor();
-                            setFeaturedJobId(item.id);
-                          }}
-                          className={`rounded-md p-3 border transition-all ${
-                            active
-                              ? 'bg-[#1c1b18]/95'
-                              : 'bg-[#121622]/90 border-[#2a3245] hover:border-[#5e523a]'
-                          }`}
-                          contentClassName="flex flex-col items-center text-center w-full"
-                        >
-                          <div className="relative flex items-center justify-center">
-                            <span
-                              aria-hidden="true"
-                              className={`pointer-events-none absolute -inset-2 rounded-full blur-md transition-opacity duration-300 ${
-                                active ? 'opacity-90 animate-hd2d-halo' : 'opacity-25 group-hover:opacity-75'
-                              }`}
-                              style={{
-                                background: `radial-gradient(circle, ${jobInfo.accentHex}70 0%, transparent 72%)`,
-                              }}
-                            />
-                            <div
-                              className="relative animate-breathe transition-transform duration-200 group-hover:scale-105"
-                              style={{
-                                filter: active
-                                  ? `drop-shadow(0 0 10px ${jobInfo.accentHex}cc)`
-                                  : `drop-shadow(0 0 5px ${jobInfo.accentHex}55)`,
-                              }}
-                            >
-                              <HeroPixelSprite jobId={item.id} size={74} facing="right" />
-                            </div>
-                          </div>
-                          <div className="mt-2 text-sm font-bold text-[#f3efe6]">{item.name}</div>
-                          <div className="text-[11px] text-[#9ea6b8] mt-0.5">{item.note}</div>
-                        </Hd2dAvatarButton>
-                      );
-                    })}
-                  </div>
-
-                  {/* Interactive Featured Traveler Preview Strip */}
-                  <div
-                    className="mt-3.5 px-3.5 py-2.5 rounded-md bg-[#111521]/95 border transition-colors"
-                    style={{ borderColor: `${JOBS[featuredJobId].accentHex}55` }}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-display font-bold text-[#f3efe6]">
-                        {JOBS[featuredJobId].name} ·{' '}
-                        <span style={{ color: JOBS[featuredJobId].accentHex }}>
-                          {JOBS[featuredJobId].title}
-                        </span>
-                      </span>
-                      <span className="font-mono tabular-nums text-[11px] text-[#94a3b8]">
-                        HP {JOBS[featuredJobId].maxHp} · 攻 {JOBS[featuredJobId].atk}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-[#34d399] leading-snug">
-                      {JOBS[featuredJobId].wordBonusSummary}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Concise 3-Column Mechanics Breakdown */}
-            <section className="max-w-[1320px] mx-auto px-5 py-12 grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="rounded-lg bg-[#131723] border border-[#2a3142] p-5">
-                <div className="flex items-center gap-2 text-[#e0b354] font-display font-bold text-base">
-                  <Sparkles className="w-4 h-4" />
-                  <span>01. 連續打詞集能・每詞 +1 注音</span>
-                </div>
-                <p className="mt-2.5 text-sm text-[#b5ae9f] leading-relaxed">
-                  開局手握 13 個個人起步注音（含 2 個介音，免管聲調、即時核對教育部辭典與和合本聖經）。2 字 +1、3 字 +2、成語或聖經詞 +3 能量（上限 10 格），每打對一詞再永久於本場解鎖 +1 新注音！
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-[#131723] border border-[#2a3142] p-5">
-                <div className="flex items-center gap-2 text-[#38bdf8] font-display font-bold text-base">
-                  <Shield className="w-4 h-4" />
-                  <span>02. 弱點削盾與 10 秒破防窗口</span>
-                </div>
-                <p className="mt-2.5 text-sm text-[#b5ae9f] leading-relaxed">
-                  詞語命中 Boss 的「成語 / 聖經 / 3字+ / 特定聲母」弱點立即削盾並額外 +1 能量；護盾歸零觸發 10 秒 BREAK 定身，行動條歸零並承受 1.8× 技能重創！
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-[#131723] border border-[#2a3142] p-5">
-                <div className="flex items-center gap-2 text-[#34d399] font-display font-bold text-base">
-                  <Users className="w-4 h-4" />
-                  <span>03. 3 分鐘單一首領＋半血二階段</span>
-                </div>
-                <p className="mt-2.5 text-sm text-[#b5ae9f] leading-relaxed">
-                  每一關專注挑戰 1 隻大型 Boss，半血時重鑄護盾並全面切換弱點與招式。單人獨挑大樑，或 2–4 人連線（含電腦夥伴）隨時點擊六職整數能量技能配合！
-                </p>
-              </div>
-            </section>
-          </main>
-        )}
       </div>
 
+      {showHowToPlay && (
+        <HowToPlayModal onClose={() => setShowHowToPlay(false)} />
+      )}
+      {showSettings && (
+        <SettingsModal
+          nickname={nickname}
+          onNicknameChange={updateNickname}
+          equippedTitleId={achievements.profile.equippedTitleId}
+          equippedPoolSkinId={achievements.profile.equippedPoolSkinId}
+          bgmEnabled={bgmEnabled}
+          bgmTrackLabel={currentBgmLabel}
+          onToggleBgm={handleToggleBgm}
+          sfxMuted={muted}
+          onToggleSfx={handleToggleSfx}
+          onOpenAchievements={openAchievements}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
       {showCompendium && (
         <CompendiumModal onClose={() => setShowCompendium(false)} />
       )}

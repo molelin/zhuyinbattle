@@ -30,3 +30,46 @@ export function getOrCreatePlayerId(): string {
     return `plr_${Math.random().toString(36).slice(2, 9)}`;
   }
 }
+
+const RESCUED_LAMBS_KEY = 'zhuyin_travelers_rescued_lambs_v1';
+
+export interface RescuedLambProgress {
+  rescuedStageIds: string[];
+  totalRescues: number;
+}
+
+export function loadRescuedLambs(): RescuedLambProgress {
+  try {
+    const raw = localStorage.getItem(RESCUED_LAMBS_KEY);
+    if (!raw) return { rescuedStageIds: [], totalRescues: 0 };
+    const parsed = JSON.parse(raw) as Partial<RescuedLambProgress>;
+    const rescuedStageIds = Array.isArray(parsed.rescuedStageIds)
+      ? parsed.rescuedStageIds.filter((id): id is string => typeof id === 'string')
+      : [];
+    const totalRescues =
+      typeof parsed.totalRescues === 'number' && Number.isFinite(parsed.totalRescues)
+        ? Math.max(rescuedStageIds.length, Math.floor(parsed.totalRescues))
+        : rescuedStageIds.length;
+    return { rescuedStageIds, totalRescues };
+  } catch {
+    return { rescuedStageIds: [], totalRescues: 0 };
+  }
+}
+
+export function recordRescuedLamb(stageId: string): RescuedLambProgress {
+  const current = loadRescuedLambs();
+  const rescuedStageIds = current.rescuedStageIds.includes(stageId)
+    ? current.rescuedStageIds
+    : [...current.rescuedStageIds, stageId];
+  const next: RescuedLambProgress = {
+    rescuedStageIds,
+    totalRescues: current.totalRescues + 1,
+  };
+  try {
+    localStorage.setItem(RESCUED_LAMBS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
+

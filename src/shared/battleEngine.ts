@@ -671,7 +671,7 @@ export function submitHeroWord(
     (actor.buffs.atkUpMs > 0 ? 1.3 : 1.0) * (actor.buffs.atkDownMs > 0 ? 0.72 : 1.0);
   const weakDmgMult = hitWeakness ? 1.2 : 1.0;
   const pvpWordMult = battle.mode === 'pvp' ? 0.8 : 1.0;
-  const miniHealAmt = battle.mode === 'pvp' ? 16 : 24;
+  const miniHealAmt = battle.mode === 'pvp' ? 12 : 24;
 
   let wordHealingTotal = 0;
   let wordSupportCount = 0;
@@ -999,10 +999,14 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       targetIds.push(enemy.id);
       const breakMult = enemy.isBroken
         ? battle.mode === 'pvp'
-          ? 1.45
+          ? skill.id === 'warrior_ultimate'
+            ? 1.7
+            : skill.id === 'hunter_rain'
+              ? 1.6
+              : 1.45
           : skill.id === 'warrior_ultimate'
             ? 2.2
-            : skill.id === 'thief_phantom'
+            : skill.id === 'thief_phantom' || skill.id === 'hunter_rain'
               ? 2.05
               : 1.8
         : 1.0;
@@ -1013,7 +1017,12 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         skill.id === 'hunter_rain' ||
         skill.id === 'thief_phantom' ||
         Math.random() < 0.22;
-      const critSkillMult = critRoll && !enemy.isBroken ? 1.25 : 1.0;
+      const critSkillMult =
+        critRoll && !enemy.isBroken
+          ? skill.id === 'hunter_rain'
+            ? 1.38
+            : 1.25
+          : 1.0;
       const rawDamage =
         actor.atk *
         skill.powerMultiplier *
@@ -1055,14 +1064,17 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       }
 
       if (skill.id === 'hunter_snare') {
+        if (!dmgRes.blockedByInvincible) {
+          nextVulnMs = Math.max(nextVulnMs, 8_000);
+        }
         if (battle.mode === 'pvp') {
           if (!dmgRes.blockedByInvincible) {
             nextEnemyEnergy = Math.max(0, nextEnemyEnergy - 2);
-            floatingAdds.push({ targetId: enemy.id, value: '能量奪取 -2!', tone: 'debuff' });
+            floatingAdds.push({ targetId: enemy.id, value: '破防＆奪能 -2!', tone: 'debuff' });
           }
         } else {
           nextAtb = Math.max(0, nextAtb - 35);
-          floatingAdds.push({ targetId: enemy.id, value: '行動擊退!', tone: 'debuff' });
+          floatingAdds.push({ targetId: enemy.id, value: '破防＆擊退!', tone: 'debuff' });
         }
         skillSupportCount += 1;
       } else if (skill.id === 'thief_pilfer') {
@@ -1073,10 +1085,14 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         } else {
           nextAtb = Math.max(0, nextAtb - 20);
         }
-        nextAtkDownMs = Math.max(nextAtkDownMs, 15_000);
+        nextAtkDownMs = Math.max(nextAtkDownMs, battle.mode === 'pvp' ? 12_000 : 15_000);
         if (!dmgRes.blockedByInvincible && dmgRes.nextAlive) {
+          const pvpDotMult = battle.mode === 'pvp' ? 0.75 : 1.0;
           nextPoisonMs = Math.max(nextPoisonMs, 12_000);
-          nextPoisonDmg = Math.max(nextPoisonDmg, Math.max(18, Math.round(actor.atk * 0.55)));
+          nextPoisonDmg = Math.max(
+            nextPoisonDmg,
+            Math.max(14, Math.round(actor.atk * 0.55 * pvpDotMult)),
+          );
           floatingAdds.push({
             targetId: enemy.id,
             value: battle.mode === 'pvp' ? '劇毒＆降攻-1能!' : '劇毒＆降攻!',
@@ -1091,8 +1107,12 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         !dmgRes.blockedByInvincible &&
         dmgRes.nextAlive
       ) {
+        const pvpDotMult = battle.mode === 'pvp' ? 0.75 : 1.0;
         nextBurnMs = Math.max(nextBurnMs, 10_000);
-        nextBurnDmg = Math.max(nextBurnDmg, Math.max(22, Math.round(actor.atk * 0.6)));
+        nextBurnDmg = Math.max(
+          nextBurnDmg,
+          Math.max(16, Math.round(actor.atk * 0.6 * pvpDotMult)),
+        );
         floatingAdds.push({ targetId: enemy.id, value: '灼燒!', tone: 'burn' });
       }
 
@@ -1178,7 +1198,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
     if (skill.id === 'cleric_smite' && totalSkillDamage > 0) {
       const healVal =
         battle.mode === 'pvp'
-          ? Math.max(18, Math.round(totalSkillDamage * 0.2))
+          ? Math.max(15, Math.round(totalSkillDamage * 0.16))
           : Math.max(32, Math.round(totalSkillDamage * 0.3));
       combatants = combatants.map((c) => {
         if (c.alive && c.team === actor.team) {
@@ -1190,7 +1210,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         return c;
       });
     } else if (skill.id === 'bard_finale') {
-      const healVal = 52;
+      const healVal = battle.mode === 'pvp' ? 36 : 52;
       skillSupportCount += Math.max(1, allies.length);
       combatants = combatants.map((c) => {
         if (c.alive && c.team === actor.team) {
@@ -1216,7 +1236,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       isUltimate || triggeredBreak ? 'gold' : 'sky',
     );
   } else if (skill.kind === 'heal') {
-    const pvpHealMult = battle.mode === 'pvp' ? 0.75 : 1.0;
+    const pvpHealMult = battle.mode === 'pvp' ? 0.56 : 1.0;
     const healAmount = Math.round(actor.atk * 2.55 * skill.powerMultiplier * pvpHealMult);
     for (const ally of allies) {
       targetIds.push(ally.id);
@@ -1240,11 +1260,11 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   } else if (skill.kind === 'shield') {
     const isHolyCity = skill.id === 'cleric_aegis';
     if (isHolyCity) {
-      // 遙遠的聖城：PvE 維持全隊大回血 + 20 秒無敵；PvP 競技場平衡為 5 秒無敵與適度回血
+      // 遙遠的聖城：PvE 維持全隊大回血 + 12 秒無敵；PvP 競技場平衡為 4 秒無敵與適度回血
       const isPvp = battle.mode === 'pvp';
-      const invincMs = isPvp ? 5_000 : 20_000;
-      const invincSec = Math.round(invincMs / 1000);
-      const healVal = Math.round(actor.atk * (isPvp ? 1.55 : 2.8));
+      const invincMs = isPvp ? 3_500 : 12_000;
+      const invincSec = isPvp ? 3.5 : 12;
+      const healVal = Math.round(actor.atk * (isPvp ? 1.25 : 2.8));
       for (const ally of allies) {
         targetIds.push(ally.id);
         floatingAdds.push({
@@ -1274,12 +1294,12 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         elapsedSec,
         isPvp
           ? `${actor.name} 施放【遙遠的聖城】為全隊回復 ${healVal} HP，並展開 ${invincSec} 秒無敵聖光護盾（競技平衡）！`
-          : `${actor.name} 施放【遙遠的聖城】為全隊回復 ${healVal} HP，並展開 20 秒無敵聖光護盾！`,
+          : `${actor.name} 施放【遙遠的聖城】為全隊回復 ${healVal} HP，並展開 12 秒無敵聖光護盾！`,
         'gold',
       );
     } else {
       // 鋼鐵聖壁
-      const shieldVal = 95;
+      const shieldVal = battle.mode === 'pvp' ? 135 : 95;
       const guardDuration = 10_000;
       for (const ally of allies) {
         targetIds.push(ally.id);
@@ -1366,8 +1386,8 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
           'gold',
         );
       } else {
-        // 單人模式：避免自我無限循環，改為音波打擊 + 自身回血 + 12 秒增傷
-        const soloHeal = 80;
+        // 單人／1v1 模式：避免自我無限循環，改為音波打擊 + 自身回血 + 10 秒增傷
+        const soloHeal = battle.mode === 'pvp' ? 39 : 60;
         const soloTarget = getDefaultEnemyTarget({ ...battle, combatants }, actor, params.targetId);
         let sonicDmg = 0;
         targetIds.push(actor.id);
@@ -1379,7 +1399,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
             return {
               ...c,
               hp: nextHp,
-              buffs: { ...c.buffs, atkUpMs: Math.max(c.buffs.atkUpMs, 12_000) },
+              buffs: { ...c.buffs, atkUpMs: Math.max(c.buffs.atkUpMs, 10_000) },
             };
           }
           if (soloTarget && c.id === soloTarget.id) {
@@ -1387,7 +1407,12 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
             const pvpSoloMult = battle.mode === 'pvp' ? 0.78 : 1.0;
             const res = applyDamageWithShield(
               c,
-              actor.atk * 1.35 * atkBuffMult * breakMult * pvpSoloMult * (0.95 + Math.random() * 0.1),
+              actor.atk *
+                (battle.mode === 'pvp' ? 1.1 : 1.15) *
+                atkBuffMult *
+                breakMult *
+                pvpSoloMult *
+                (0.95 + Math.random() * 0.1),
             );
             sonicDmg = res.hpDamage;
             totalSkillDamage += res.hpDamage;
@@ -1411,7 +1436,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         logs = appendLog(
           logs,
           elapsedSec,
-          `${actor.name} 獨唱【${skill.name}】，以音波造成 ${sonicDmg} 傷害，回復 ${soloHeal} HP 並獲得 12 秒增傷！`,
+          `${actor.name} 獨唱【${skill.name}】，以音波造成 ${sonicDmg} 傷害，回復 ${soloHeal} HP 並獲得 10 秒增傷！`,
           'gold',
         );
       }

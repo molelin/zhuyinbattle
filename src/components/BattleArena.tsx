@@ -4,13 +4,19 @@ import {
   ArrowRight,
   Clock,
   Flame,
+  Heart,
+  Lightbulb,
   LogOut,
+  Music,
   Pause,
   Play,
   RotateCcw,
   Shield,
   Swords,
   Trophy,
+  Volume2,
+  VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -48,6 +54,12 @@ import {
   type UnitStatusBurst,
   type UnitStatusBurstKind,
 } from './HitReactionEffects.tsx';
+import { loadRescuedLambs, type RescuedLambProgress } from '../utils/storage.ts';
+import {
+  LOST_LAMBS,
+  LostLambPixelSprite,
+  LostLambRescueModal,
+} from './LostLambRescueModal.tsx';
 import { MvpVictorySpotlight } from './MvpVictorySpotlight.tsx';
 import { HeroPixelSprite, MonsterPixelSprite, preloadHitSprites } from './PixelSprites.tsx';
 import { StageAtmosphereHud, StageAtmosphereOverlay } from './StageAtmosphereLayer.tsx';
@@ -72,6 +84,11 @@ interface BattleArenaProps {
   poolSkinId?: PoolSkinId;
   battleNewUnlocks?: AchievementDefinition[];
   onOpenAchievements?: (tab?: 'achievements' | 'titles' | 'skins') => void;
+  bgmEnabled?: boolean;
+  bgmTrackLabel?: string;
+  onToggleBgm?: () => void;
+  sfxMuted?: boolean;
+  onToggleSfx?: () => void;
 }
 
 function formatTimer(ms: number): string {
@@ -80,6 +97,20 @@ function formatTimer(ms: number): string {
   const s = totalSec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+
+const BATTLE_TIPS_PVE = [
+  '2 字詞 +1、3 字詞 +2、成語或聖經詞 +3 能量，每詞再解鎖 +1 新注音。',
+  '命中首領弱點立即削盾並額外 +1 能量，加速觸發 BREAK 破防。',
+  '護盾歸零會定身首領並承受 1.8× 技能重創，留奧義趁機爆發！',
+  '首領半血後進入狂暴二階段，會重鑄護盾並切換弱點屬性。',
+  '拼詞免管聲調，按 Esc 可隨時暫停調整節奏。',
+] as const;
+
+const BATTLE_TIPS_PVP = [
+  '2 字詞 +1、3 字詞 +2、成語或聖經詞 +3 能量，每詞再解鎖 +1 新注音。',
+  '擊破對手護盾可短暫定身，抓準時機施放高費技能壓低血線！',
+  '最後 60 秒節奏升溫，優先輸入長詞觸發職業被動拉開優勢。',
+] as const;
 
 function getHeroActionMotionClass(jobId: Combatant['jobId'], facing: 'left' | 'right'): string {
   switch (jobId) {
@@ -200,6 +231,11 @@ export function BattleArena({
   poolSkinId = 'classic_filigree',
   battleNewUnlocks = [],
   onOpenAchievements,
+  bgmEnabled = true,
+  bgmTrackLabel,
+  onToggleBgm,
+  sfxMuted = false,
+  onToggleSfx,
 }: BattleArenaProps) {
   const stage = STAGES[battle.stageId];
   const [selectedEnemyId, setSelectedEnemyId] = useState<string>('');
@@ -208,12 +244,36 @@ export function BattleArena({
   // Dynamic visual effects & animation states
   const [wordVfxList, setWordVfxList] = useState<ActiveWordVfx[]>([]);
   const [activeSkillVfx, setActiveSkillVfx] = useState<ActiveSkillVfx | null>(null);
+  const [skillImpactReady, setSkillImpactReady] = useState<boolean>(true);
   const [stageShakeKey, setStageShakeKey] = useState(0);
+  const [stageShakeStyle, setStageShakeStyle] = useState<'break' | 'skill' | 'ultimate' | 'boss_heavy'>('break');
+  const [chargingIds, setChargingIds] = useState<Record<string, number>>({});
   const [lungingIds, setLungingIds] = useState<Record<string, number>>({});
   const [hitReactions, setHitReactions] = useState<Record<string, HitReactionState>>({});
   const [unitStatusBursts, setUnitStatusBursts] = useState<Record<string, UnitStatusBurst[]>>({});
   const [heroClickPulses, setHeroClickPulses] = useState<Record<string, number>>({});
   const [stageHeight, setStageHeight] = useState<number>(360);
+  const [showBattleTip, setShowBattleTip] = useState(true);
+  const [battleTipIdx, setBattleTipIdx] = useState(0);
+  const [lambProgress, setLambProgress] = useState<RescuedLambProgress>(() => loadRescuedLambs());
+  const [lambPhase, setLambPhase] = useState<'rescue' | 'summary'>('rescue');
+  const [rescuedThisBattle, setRescuedThisBattle] = useState(false);
+
+  useEffect(() => {
+    setLambPhase('rescue');
+    setRescuedThisBattle(false);
+    setLambProgress(loadRescuedLambs());
+  }, [battle.id]);
+
+  const battleTips = battle.mode === 'pvp' ? BATTLE_TIPS_PVP : BATTLE_TIPS_PVE;
+
+  useEffect(() => {
+    if (!showBattleTip || battle.status !== 'ongoing' || battle.paused) return;
+    const timer = setInterval(() => {
+      setBattleTipIdx((prev) => (prev + 1) % battleTips.length);
+    }, 9000);
+    return () => clearInterval(timer);
+  }, [showBattleTip, battle.status, battle.paused, battleTips.length]);
 
   const stageSectionRef = useRef<HTMLElement | null>(null);
   const lastAnimIdRef = useRef<string | null>(null);
@@ -226,6 +286,7 @@ export function BattleArena({
   const seenFloatingEventIdsRef = useRef<Set<string>>(new Set());
   const prevStatusSnapshotRef = useRef<Map<string, { atkUp: boolean; defDown: boolean }>>(new Map());
   const skillVfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skillPhaseTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   // Measure actual stage height so Hero & Boss sprites always fit cleanly inside any viewport without clipping
   useEffect(() => {
@@ -312,6 +373,7 @@ export function BattleArena({
     const hitTimersMap = hitTimersRef.current;
     const lungeTimersMap = lungeTimersRef.current;
     const statusTimersSet = statusBurstTimersRef.current;
+    const skillPhaseTimersSet = skillPhaseTimersRef.current;
     return () => {
       for (const timer of hitTimersMap.values()) clearTimeout(timer);
       hitTimersMap.clear();
@@ -319,6 +381,8 @@ export function BattleArena({
       lungeTimersMap.clear();
       for (const timer of statusTimersSet.values()) clearTimeout(timer);
       statusTimersSet.clear();
+      for (const timer of skillPhaseTimersSet.values()) clearTimeout(timer);
+      skillPhaseTimersSet.clear();
       if (skillVfxTimerRef.current) clearTimeout(skillVfxTimerRef.current);
     };
   }, []);
@@ -406,6 +470,7 @@ export function BattleArena({
   useEffect(() => {
     if (battle.bossPhase === 2 && lastPhaseRef.current === 1) {
       lastPhaseRef.current = 2;
+      setStageShakeStyle('boss_heavy');
       setStageShakeKey((k) => k + 1);
       sound.playBreak();
     } else if (battle.bossPhase === 1) {
@@ -413,24 +478,42 @@ export function BattleArena({
     }
   }, [battle.bossPhase]);
 
-  // Trigger skill lunge, hit flash, VFX overlay, screen shake & sound
+  // Trigger 3-beat heavyweight Skill & Boss Impact choreography:
+  // Beat 1 (t=0): Anticipation coil-up + charge sigil + rising charge SFX + Cut-in banner
+  // Beat 2 (t=impactDelayMs): Synchronized VFX eruption + hit-stop flash + zoom/shake + target recoil + sub-bass impact SFX
+  // Beat 3 (multi-hit skills / Boss AoE): Staggered rapid recoil re-pulses + aftershock
   useEffect(() => {
     const anim = battle.lastAnimation;
     if (!anim || anim.id === lastAnimIdRef.current) return;
     lastAnimIdRef.current = anim.id;
 
-    const vfx = deriveSkillVfx(anim, battle.combatants);
+    // Clear any in-flight phase timers from a previous skill
+    for (const t of skillPhaseTimersRef.current) clearTimeout(t);
+    skillPhaseTimersRef.current.clear();
+    if (skillVfxTimerRef.current) clearTimeout(skillVfxTimerRef.current);
+
+    const vfx = deriveSkillVfx(anim, battle.combatants, battle.bossPhase);
+    const chargeTs = Date.now();
+    const combatantsSnapshot = battle.combatants;
+    const recentEventsSnapshot = battle.recentFloatingEvents;
+    const bossPhaseSnapshot = battle.bossPhase;
+
+    // Beat 1: Start anticipation phase (replace any interrupted charge state cleanly)
     setActiveSkillVfx(vfx);
+    setSkillImpactReady(false);
+    setChargingIds({ [anim.actorId]: chargeTs });
+    sound.playSkillCharge({
+      isUltimate: vfx.isUltimate || (vfx.actorIsMonster && vfx.isHeavy),
+      isBoss: vfx.actorIsMonster,
+      isSupport: vfx.isSupport,
+    });
 
-    const now = Date.now();
-    setLungingIds((prev) => ({ ...prev, [anim.actorId]: now }));
-    scheduleLungeClear(anim.actorId, now, vfx.isUltimate ? 680 : 560);
-
-    if (!vfx.isSupport) {
+    const applyTargetHits = (hitNow: number, boostDurationMs = 0) => {
+      if (vfx.isSupport) return;
       const nextHits: Record<string, HitReactionState> = {};
       for (const tid of anim.targetIds) {
         if (tid === anim.actorId) continue;
-        const targetUnit = battle.combatants.find((c) => c.id === tid);
+        const targetUnit = combatantsSnapshot.find((c) => c.id === tid);
         const reaction = classifyTargetHitReaction(
           targetUnit,
           {
@@ -438,38 +521,89 @@ export function BattleArena({
             triggeredBreak: anim.triggeredBreak,
             isUltimate: anim.isUltimate,
             isCrit: anim.isCrit,
-            isHeavyBossHit: vfx.actorIsMonster && (vfx.isAoe || battle.bossPhase === 2),
-            recentEvents: battle.recentFloatingEvents,
+            isHeavyBossHit: vfx.actorIsMonster && (vfx.isAoe || bossPhaseSnapshot === 2),
+            recentEvents: recentEventsSnapshot,
           },
-          now,
+          hitNow,
         );
         nextHits[tid] = reaction;
-        const dur = getHitReactionDurationMs(reaction.kind, Boolean(targetUnit?.isMonster));
-        scheduleHitReactionClear(tid, now, dur);
+        const baseDur = getHitReactionDurationMs(reaction.kind, Boolean(targetUnit?.isMonster));
+        scheduleHitReactionClear(tid, hitNow, baseDur + boostDurationMs);
       }
       if (Object.keys(nextHits).length > 0) {
         setHitReactions((prev) => ({ ...prev, ...nextHits }));
       }
-    }
+    };
 
-    if (anim.triggeredBreak || anim.isUltimate || anim.isCrit || vfx.actorIsMonster) {
-      setStageShakeKey((k) => k + 1);
-    }
+    // Beat 2: Synchronized impact eruption after brief anticipation
+    const impactTimer = setTimeout(() => {
+      skillPhaseTimersRef.current.delete(impactTimer);
+      const impactNow = Date.now();
 
-    if (anim.triggeredBreak) {
-      sound.playBreak();
-    } else if (anim.isUltimate) {
-      sound.playBoost(2);
-    } else if (vfx.isSupport) {
-      sound.playHeal();
-    } else {
-      sound.playHit(Boolean(anim.hitWeakness || anim.isCrit));
-    }
+      // Release caster from charge coil into forward strike lunge
+      setChargingIds((prev) => {
+        if (prev[anim.actorId] !== chargeTs) return prev;
+        const copy = { ...prev };
+        delete copy[anim.actorId];
+        return copy;
+      });
+      setLungingIds((prev) => ({ ...prev, [anim.actorId]: impactNow }));
+      scheduleLungeClear(anim.actorId, impactNow, vfx.isHeavy ? 720 : 580);
 
-    if (skillVfxTimerRef.current) clearTimeout(skillVfxTimerRef.current);
+      // Unleash main VFX, hit-stop flash & dual shockwaves on the exact same frame
+      setSkillImpactReady(true);
+
+      // Target hit reactions (longer impact stagger for Heavy / Ultimate / Boss strikes)
+      applyTargetHits(impactNow, vfx.isHeavy ? 110 : 50);
+
+      // Tiered stage camera punch / ground shake
+      if (anim.triggeredBreak || anim.isUltimate) {
+        setStageShakeStyle('ultimate');
+        setStageShakeKey((k) => k + 1);
+      } else if (vfx.actorIsMonster) {
+        setStageShakeStyle(vfx.isHeavy ? 'boss_heavy' : 'skill');
+        setStageShakeKey((k) => k + 1);
+      } else if (!vfx.isSupport) {
+        setStageShakeStyle('skill');
+        setStageShakeKey((k) => k + 1);
+      }
+
+      // Heavyweight sub-bass impact SFX (+ BREAK shatter if triggered)
+      sound.playSkillImpact({
+        isUltimate: vfx.isUltimate,
+        isBoss: vfx.actorIsMonster,
+        isCrit: anim.isCrit,
+        isAoe: vfx.isAoe,
+        isSupport: vfx.isSupport,
+        hitCount: vfx.hitCount,
+      });
+      if (anim.triggeredBreak) {
+        sound.playBreak();
+      }
+
+      // Multi-hit staggered recoil pulses (e.g. Hunter 3/5-hit, Thief 4-hit, Boss AoE 2-beat)
+      if (!vfx.isSupport && vfx.hitCount > 1) {
+        for (let hitIdx = 1; hitIdx < vfx.hitCount; hitIdx += 1) {
+          const isFinalHit = hitIdx === vfx.hitCount - 1;
+          const followTimer = setTimeout(() => {
+            skillPhaseTimersRef.current.delete(followTimer);
+            applyTargetHits(Date.now(), isFinalHit ? 90 : 0);
+            if (isFinalHit) {
+              setStageShakeStyle(vfx.actorIsMonster ? 'boss_heavy' : vfx.isUltimate ? 'ultimate' : 'skill');
+              setStageShakeKey((k) => k + 1);
+            }
+          }, hitIdx * 95);
+          skillPhaseTimersRef.current.add(followTimer);
+        }
+      }
+    }, vfx.impactDelayMs);
+    skillPhaseTimersRef.current.add(impactTimer);
+
+    // Beat 3: Clean up overlay after full heavyweight presentation finishes
     skillVfxTimerRef.current = setTimeout(() => {
       setActiveSkillVfx((curr) => (curr?.id === vfx.id ? null : curr));
-    }, 1350);
+      setSkillImpactReady(true);
+    }, vfx.totalDurationMs);
   }, [battle.lastAnimation, battle.combatants, battle.bossPhase, battle.recentFloatingEvents]);
 
   // Trigger flying Word-Rune projectile & impact VFX on every valid word submitted!
@@ -508,9 +642,11 @@ export function BattleArena({
     }
 
     if (ev.triggeredBreak) {
+      setStageShakeStyle('break');
       setStageShakeKey((k) => k + 1);
       sound.playBreak();
     } else if (ev.isCrit) {
+      setStageShakeStyle('break');
       setStageShakeKey((k) => k + 1);
       sound.playHit(true);
     } else if (ev.hitWeakness) {
@@ -637,9 +773,11 @@ export function BattleArena({
     const hpPct = Math.max(0, Math.min(100, (unit.hp / unit.maxHp) * 100));
     const floaters = floatersByTarget.get(unit.id) ?? [];
     const job = unit.jobId ? JOBS[unit.jobId] : null;
+    const chargeTs = chargingIds[unit.id] ?? 0;
     const lungeTs = lungingIds[unit.id] ?? 0;
     const hitReaction = hitReactions[unit.id] ?? null;
     const hitTs = hitReaction?.timestamp ?? 0;
+    const isCharging = chargeTs > 0;
     const isLunging = lungeTs > 0;
     const isHitting = Boolean(hitReaction);
     const isLowHp = unit.alive && unit.maxHp > 0 && unit.hp / unit.maxHp <= 0.3;
@@ -806,7 +944,7 @@ export function BattleArena({
           <UnitStatusBurstOverlay bursts={unitStatusBursts[unit.id] ?? []} isBoss={false} />
 
           <div
-            key={`${unit.id}_${lungeTs}_${hitTs}_${unit.alive ? 'up' : 'ko'}`}
+            key={`${unit.id}_${chargeTs}_${lungeTs}_${hitTs}_${unit.alive ? 'up' : 'ko'}`}
             style={{
               filter: unit.alive
                 ? isMe
@@ -823,17 +961,21 @@ export function BattleArena({
                   : 'animate-hero-ko-left'
                 : isHitting && hitReaction
                   ? getHeroHitMotionClass(unit.jobId, facing, hitReaction.kind)
-                  : isLunging
-                    ? getHeroActionMotionClass(unit.jobId, facing)
-                    : !battle.paused
-                      ? isLowHp
-                        ? facing === 'right'
-                          ? 'animate-hero-low-hp-right'
-                          : 'animate-hero-low-hp-left'
-                        : 'animate-breathe'
-                      : isLowHp
-                        ? 'translate-y-1'
-                        : ''
+                  : isCharging
+                    ? facing === 'right'
+                      ? 'animate-actor-charge-right'
+                      : 'animate-actor-charge-left'
+                    : isLunging
+                      ? getHeroActionMotionClass(unit.jobId, facing)
+                      : !battle.paused
+                        ? isLowHp
+                          ? facing === 'right'
+                            ? 'animate-hero-low-hp-right'
+                            : 'animate-hero-low-hp-left'
+                          : 'animate-breathe'
+                        : isLowHp
+                          ? 'translate-y-1'
+                          : ''
             }`}
           >
             <HeroPixelSprite
@@ -843,7 +985,7 @@ export function BattleArena({
               pose={
                 !unit.alive || (isHitting && hitReaction?.kind !== 'guard')
                   ? 'hit'
-                  : isLunging
+                  : isCharging || isLunging
                     ? 'attack'
                     : 'normal'
               }
@@ -1248,9 +1390,11 @@ export function BattleArena({
 
   const renderBossOnStage = (boss: Combatant) => {
     const floaters = floatersByTarget.get(boss.id) ?? [];
+    const chargeTs = chargingIds[boss.id] ?? 0;
     const lungeTs = lungingIds[boss.id] ?? 0;
     const hitReaction = hitReactions[boss.id] ?? null;
     const hitTs = hitReaction?.timestamp ?? 0;
+    const isCharging = chargeTs > 0;
     const isLunging = lungeTs > 0;
     const isHitting = Boolean(hitReaction);
 
@@ -1327,19 +1471,21 @@ export function BattleArena({
           {boss.isBroken && <BossBreakAmbientOverlay paused={battle.paused} />}
 
           <div
-            key={`${boss.id}_${lungeTs}_${hitTs}_${boss.isBroken ? 'brk' : 'ok'}`}
+            key={`${boss.id}_${chargeTs}_${lungeTs}_${hitTs}_${boss.isBroken ? 'brk' : 'ok'}`}
             className={`relative z-10 ${
               isHitting && hitReaction
                 ? getBossHitMotionClass(boss.monsterKey, hitReaction.kind)
-                : isLunging
-                  ? getBossActionMotionClass(boss.monsterKey)
-                  : boss.isBroken
-                    ? battle.paused
-                      ? 'translate-y-3 -rotate-5 opacity-85'
-                      : 'animate-boss-broken-stagger'
-                    : !battle.paused
-                      ? 'animate-boss-hover'
-                      : ''
+                : isCharging
+                  ? 'animate-actor-charge-left'
+                  : isLunging
+                    ? getBossActionMotionClass(boss.monsterKey)
+                    : boss.isBroken
+                      ? battle.paused
+                        ? 'translate-y-3 -rotate-5 opacity-85'
+                        : 'animate-boss-broken-stagger'
+                      : !battle.paused
+                        ? 'animate-boss-hover'
+                        : ''
             }`}
           >
             <MonsterPixelSprite
@@ -1349,7 +1495,7 @@ export function BattleArena({
               pose={
                 boss.isBroken || (isHitting && hitReaction?.kind !== 'guard')
                   ? 'hit'
-                  : isLunging
+                  : isCharging || isLunging
                     ? 'attack'
                     : 'normal'
               }
@@ -1417,7 +1563,45 @@ export function BattleArena({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {onToggleBgm && (
+              <button
+                type="button"
+                onClick={onToggleBgm}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  bgmEnabled
+                    ? 'border-[#e0b354]/45 bg-[#1a2030] text-[#f3e5c0] hover:border-[#e0b354] hover:text-white'
+                    : 'border-[#38435b] bg-[#141927] text-[#7c8599] hover:border-[#64748b] hover:text-[#cbd5e1]'
+                }`}
+                title={
+                  bgmEnabled
+                    ? `關閉背景音樂（現正播放：${bgmTrackLabel ?? '旅途配樂'}）`
+                    : `開啟背景音樂（${bgmTrackLabel ?? '旅途配樂'}）`
+                }
+                aria-label={bgmEnabled ? '關閉背景音樂' : '開啟背景音樂'}
+              >
+                <Music className={`w-3.5 h-3.5 ${bgmEnabled ? 'text-[#e0b354]' : 'opacity-60'}`} />
+                <span className="hidden sm:inline">{bgmEnabled ? '音樂' : '靜音'}</span>
+              </button>
+            )}
+
+            {onToggleSfx && (
+              <button
+                type="button"
+                onClick={onToggleSfx}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  !sfxMuted
+                    ? 'border-[#38435b] bg-[#1a2030] text-[#cbd5e1] hover:border-[#e0b354]/70 hover:text-white'
+                    : 'border-[#38435b] bg-[#141927] text-[#7c8599] hover:border-[#64748b] hover:text-[#cbd5e1]'
+                }`}
+                title={sfxMuted ? '開啟戰鬥音效' : '關閉戰鬥音效'}
+                aria-label={sfxMuted ? '開啟戰鬥音效' : '關閉戰鬥音效'}
+              >
+                {sfxMuted ? <VolumeX className="w-3.5 h-3.5 opacity-70" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span className="hidden lg:inline">{sfxMuted ? '關音' : '音效'}</span>
+              </button>
+            )}
+
             {/* Pause / Resume Button (hidden in PvP to prevent match grief-pausing) */}
             {battle.status === 'ongoing' && battle.mode !== 'pvp' && (
               <button
@@ -1482,7 +1666,15 @@ export function BattleArena({
           ref={stageSectionRef}
           key={stageShakeKey > 0 ? `stage_shake_${stageShakeKey}` : 'stage_idle'}
           className={`relative flex-1 min-h-[250px] rounded-xl overflow-hidden border border-[#e0b354]/45 shadow-[0_14px_38px_rgba(0,0,0,0.65)] flex flex-col justify-between p-2.5 sm:p-3 ${
-            stageShakeKey > 0 ? 'animate-break-shake' : ''
+            stageShakeKey > 0
+              ? stageShakeStyle === 'ultimate'
+                ? 'animate-ultimate-punch'
+                : stageShakeStyle === 'boss_heavy'
+                  ? 'animate-boss-heavy-shake'
+                  : stageShakeStyle === 'skill'
+                    ? 'animate-heavy-skill-shake'
+                    : 'animate-break-shake'
+              : ''
           }`}
           style={{ background: STAGE_FALLBACK_GRADIENTS[battle.stageId] }}
         >
@@ -1536,6 +1728,7 @@ export function BattleArena({
             hasTopHud={Boolean(singleBoss) || battle.mode === 'pvp'}
             wordVfxList={wordVfxList}
             skillVfx={activeSkillVfx}
+            skillImpactReady={skillImpactReady}
           />
 
           {/* Top Boss Raid HUD Bar (Solo & Co-op) OR PvP Versus Scoreboard */}
@@ -1663,6 +1856,37 @@ export function BattleArena({
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Dismissible Single-Line Rotating Battle Tip (Bottom-Left Corner) */}
+          {showBattleTip && battle.status === 'ongoing' && !battle.paused && (
+            <div className="absolute bottom-2 left-2.5 z-20 max-w-[calc(100%-1.25rem)] sm:max-w-[540px] flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0d111a]/82 backdrop-blur-sm border border-[#e0b354]/35 text-[11px] text-[#e2d8c5] shadow-md">
+              <Lightbulb className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playCursor();
+                  setBattleTipIdx((prev) => (prev + 1) % battleTips.length);
+                }}
+                title="點擊切換下一則冒險小貼士"
+                className="text-left truncate hover:text-white transition-colors cursor-pointer"
+              >
+                <span className="font-semibold text-[#fde68a] mr-1">小貼士</span>
+                <span>{battleTips[battleTipIdx % battleTips.length]}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playCursor();
+                  setShowBattleTip(false);
+                }}
+                aria-label="關閉冒險小貼士"
+                title="關閉小貼士"
+                className="p-0.5 rounded text-[#94a3b8] hover:text-white transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </div>
           )}
         </section>
@@ -1871,8 +2095,25 @@ export function BattleArena({
         </section>
       </main>
 
+      {/* POST-STAGE LOST LAMB RESCUE SCENE (Solo & Co-op Victory before Next Stage / Summary) */}
+      {battle.status === 'victory' && battle.mode !== 'pvp' && lambPhase === 'rescue' && (
+        <LostLambRescueModal
+          stageId={battle.stageId}
+          isHost={isHost}
+          mode={battle.mode}
+          initialProgress={lambProgress}
+          onRescued={(next) => {
+            setLambProgress(next);
+            setRescuedThisBattle(true);
+          }}
+          onNextStage={onNextStage}
+          onViewSummary={() => setLambPhase('summary')}
+        />
+      )}
+
       {/* VICTORY / DEFEAT SUMMARY MODAL */}
-      {battle.status !== 'ongoing' && (
+      {battle.status !== 'ongoing' &&
+        !(battle.status === 'victory' && battle.mode !== 'pvp' && lambPhase === 'rescue') && (
         <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div
             className={`hd2d-panel hd2d-frame-gold rounded-xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 ${
@@ -1906,6 +2147,29 @@ export function BattleArena({
                       : '隊伍全體倒下，記得適時使用補血、護盾或破防打斷首領大招！'}
               </p>
             </div>
+
+            {/* Rescued Lost Lamb Strip inside Victory Summary */}
+            {battle.status === 'victory' && battle.mode !== 'pvp' && rescuedThisBattle && (
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-[#191812] border border-[#e0b354]/45">
+                <div className="flex items-center gap-3 min-w-0">
+                  <LostLambPixelSprite stageId={battle.stageId} rescued size={44} />
+                  <div className="min-w-0 text-left">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#fde68a]">
+                      <Heart className="w-3.5 h-3.5 text-[#fb7185] fill-[#fb7185] shrink-0" />
+                      <span className="truncate">
+                        已平安解救「{LOST_LAMBS[battle.stageId].name}」・{LOST_LAMBS[battle.stageId].blessing}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#9ea6b8] truncate">
+                      {LOST_LAMBS[battle.stageId].rescuedLine}
+                    </div>
+                  </div>
+                </div>
+                <span className="font-mono tabular-nums text-xs font-bold text-[#34d399] shrink-0">
+                  {lambProgress.rescuedStageIds.length}/3 隻
+                </span>
+              </div>
+            )}
 
             {/* VICTORY MVP PIXEL BADGE & HERO CLOSE-UP SPOTLIGHT */}
             {mvpSummary && (
