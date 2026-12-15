@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/zhuyinbattle/',
     plugins: [
       react(),
       tailwindcss(),
@@ -24,6 +25,11 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          const srcPhraseIndex = path.resolve(__dirname, 'src/server/zhuyinPhraseIndex.json');
+          const distPhraseIndex = path.resolve(distDir, 'zhuyinPhraseIndex.json');
+          if (fs.existsSync(distDir) && fs.existsSync(srcPhraseIndex)) {
+            fs.copyFileSync(srcPhraseIndex, distPhraseIndex);
           }
         },
       },

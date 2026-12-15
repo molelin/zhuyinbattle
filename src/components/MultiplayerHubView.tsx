@@ -16,6 +16,7 @@ import {
   Swords,
   Trash2,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -864,10 +865,54 @@ export function MultiplayerHubView({
             </button>
           </div>
           <div className="text-[11px] text-[#94a3b8]">
-            連線伺服器：{mp.connected ? '已連線' : '連線中…'}
+            連線伺服器：
+            {mp.connected
+              ? '已連線'
+              : mp.serverUnavailable
+                ? '未偵測到多人伺服器'
+                : '連線中…'}
           </div>
         </div>
       </div>
+
+      {!mp.connected && mp.serverUnavailable && (
+        <div className="mt-5 rounded-lg border border-[#e0b354]/55 bg-[#1b1812]/95 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <WifiOff className="w-5 h-5 text-[#e0b354] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-display text-sm font-bold text-[#fde68a]">
+                目前為純前端靜態頁面模式，未連接即時多人伺服器
+              </div>
+              <p className="text-xs text-[#cbd5e1] leading-relaxed">
+                GitHub Pages 等靜態託管不支援 WebSocket 多人連線，但「單人冒險」、注音拼詞與旅人典籍皆已內建前端離線辭庫，可直接暢玩。
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                onBack();
+              }}
+              className="px-3.5 py-2 rounded-md bg-[#e0b354] text-[#11131a] text-xs font-bold hover:bg-[#f2ca70] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              返回玩單人冒險
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                mp.retryConnection();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#3a455e] bg-[#161c2c] text-xs font-semibold text-[#cbd5e1] hover:border-[#e0b354] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              重試連線
+            </button>
+          </div>
+        </div>
+      )}
 
       {mp.error && (
         <div className="mt-4 px-4 py-2.5 rounded-md bg-[#3b151e] border border-[#fb7185]/60 text-xs text-[#fecdd3] flex items-center justify-between">

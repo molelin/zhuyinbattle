@@ -46,6 +46,7 @@ import {
   loadNickname,
   saveNickname,
 } from './utils/storage.ts';
+import { verifyWordWithFallback } from './utils/wordApiClient.ts';
 
 type AppScreen = 'title' | 'solo_setup' | 'solo_battle' | 'multiplayer';
 
@@ -283,18 +284,13 @@ export default function App() {
 
     setSoloSubmittingWord(true);
     try {
-      const res = await fetch('/api/verify-word', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          word: rawWord,
-          poolSymbols,
-          dictSettings: current.dictSettings,
-          usedWords: current.usedWords,
-          wildcardAllowance: wildcardCount,
-        }),
+      const check: WordVerificationResult = await verifyWordWithFallback({
+        word: rawWord,
+        poolSymbols,
+        dictSettings: current.dictSettings,
+        usedWords: current.usedWords,
+        wildcardAllowance: wildcardCount,
       });
-      const check = (await res.json()) as WordVerificationResult;
 
       if (!check.valid) {
         sound.playError();

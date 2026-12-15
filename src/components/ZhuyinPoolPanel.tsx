@@ -39,20 +39,11 @@ import type {
   ZhuyinTile,
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
-
-interface ZhuyinWordCandidate {
-  word: string;
-  used: boolean;
-  isBible?: boolean;
-  isIdiom?: boolean;
-  hitsWeakness?: boolean;
-}
-
-interface ZhuyinCandidateResponse {
-  words: ZhuyinWordCandidate[];
-  chars: string[];
-  activeCharSyllable: string | null;
-}
+import {
+  lookupZhuyinCandidatesWithFallback,
+  verifyWordWithFallback,
+  type ZhuyinWordCandidate,
+} from '../utils/wordApiClient.ts';
 
 interface ZhuyinPoolPanelProps {
   pool: ZhuyinTile[];
@@ -170,17 +161,14 @@ export function ZhuyinPoolPanel({
     setLoadingCandidates(true);
 
     const controller = new AbortController();
-    fetch('/api/zhuyin-candidates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
+    lookupZhuyinCandidatesWithFallback(
+      {
         syllables: pendingSyllables,
         usedWords,
         bossWeaknessSymbols,
-      }),
-    })
-      .then((r) => r.json() as Promise<ZhuyinCandidateResponse>)
+      },
+      controller.signal,
+    )
       .then((data) => {
         if (seq !== candSeqRef.current) return;
         setWordCandidates(Array.isArray(data.words) ? data.words : []);
@@ -254,19 +242,14 @@ export function ZhuyinPoolPanel({
 
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch('/api/verify-word', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            word: trimmed,
-            poolSymbols,
-            dictSettings,
-            usedWords,
-            wildcardAllowance: wildcardCount,
-          }),
+        const data = await verifyWordWithFallback({
+          word: trimmed,
+          poolSymbols,
+          dictSettings,
+          usedWords,
+          wildcardAllowance: wildcardCount,
         });
         if (seq !== requestSeqRef.current) return;
-        const data = (await res.json()) as WordVerificationResult;
         setVerification(data);
       } catch {
         if (seq !== requestSeqRef.current) return;

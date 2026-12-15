@@ -15,6 +15,7 @@ import { sound } from '../utils/sound.ts';
 
 export interface MultiplayerApi {
   connected: boolean;
+  serverUnavailable: boolean;
   publicRooms: PublicRoomSummary[];
   room: GameRoom | null;
   battle: BattleState | null;
@@ -24,6 +25,7 @@ export interface MultiplayerApi {
   error: string | null;
   clearError: () => void;
   clearWordFeedback: () => void;
+  retryConnection: () => void;
   refreshRooms: () => void;
   createRoom: (params: {
     mode: 'coop' | 'pvp';
@@ -75,6 +77,8 @@ export function useMultiplayer(
   const roomRef = useRef<GameRoom | null>(null);
 
   const [connected, setConnected] = useState(false);
+  const [serverUnavailable, setServerUnavailable] = useState(false);
+  const [connectEpoch, setConnectEpoch] = useState(0);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [room, setRoom] = useState<GameRoom | null>(null);
   const [battle, setBattle] = useState<BattleState | null>(null);
@@ -111,16 +115,28 @@ export function useMultiplayer(
     if (!active) return;
 
     let cancelled = false;
+    let hasEverOpened = false;
+    let failedBeforeOpen = 0;
+    setServerUnavailable(false);
 
     const connect = () => {
       if (cancelled) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = `${proto}//${window.location.host}/ws`;
-      const ws = new WebSocket(url);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        setServerUnavailable(true);
+        return;
+      }
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (cancelled) return;
+        hasEverOpened = true;
+        failedBeforeOpen = 0;
+        setServerUnavailable(false);
         setConnected(true);
         setError(null);
         ws.send(
@@ -201,6 +217,16 @@ export function useMultiplayer(
         setConnected(false);
         clearSubmitLock();
         wsRef.current = null;
+        if (!hasEverOpened) {
+          failedBeforeOpen += 1;
+          if (failedBeforeOpen >= 2) {
+            // Static host (e.g. GitHub Pages) has no WebSocket endpoint; stop spamming retries
+            setServerUnavailable(true);
+            return;
+          }
+          reconnectTimerRef.current = setTimeout(connect, 1200);
+          return;
+        }
         reconnectTimerRef.current = setTimeout(connect, 1800);
       };
 
@@ -221,7 +247,7 @@ export function useMultiplayer(
       }
       setConnected(false);
     };
-  }, [active, playerId, clearSubmitLock]);
+  }, [active, playerId, clearSubmitLock, connectEpoch]);
 
   useEffect(() => {
     if (connected) {
@@ -229,8 +255,14 @@ export function useMultiplayer(
     }
   }, [connected, nickname, playerId, titleId, send]);
 
+  const retryConnection = useCallback(() => {
+    setServerUnavailable(false);
+    setConnectEpoch((n) => n + 1);
+  }, []);
+
   return {
     connected,
+    serverUnavailable,
     publicRooms,
     room,
     battle,
@@ -240,6 +272,7 @@ export function useMultiplayer(
     error,
     clearError: useCallback(() => setError(null), []),
     clearWordFeedback: useCallback(() => setWordFeedback(null), []),
+    retryConnection,
     refreshRooms: useCallback(() => send({ type: 'room:list' }), [send]),
     createRoom: useCallback((params) => send({ type: 'room:create', ...params }), [send]),
     joinRoom: useCallback(

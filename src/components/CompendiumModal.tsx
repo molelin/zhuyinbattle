@@ -7,6 +7,7 @@ import {
 } from '../shared/dictionary.ts';
 import { JOB_LIST } from '../shared/jobs.ts';
 import type { WordCategory, WordVerificationResult } from '../shared/types.ts';
+import { verifyWordWithFallback } from '../utils/wordApiClient.ts';
 import { HeroPixelSprite } from './PixelSprites.tsx';
 
 interface CompendiumModalProps {
@@ -42,18 +43,13 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
     if (!term) return;
     setLiveLoading(true);
     try {
-      const res = await fetch('/api/verify-word', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          word: term,
-          poolSymbols: Array.from(ALL_ZHUYIN_SYMBOLS),
-          dictSettings: { general: true, bible: true, idiom: true },
-          usedWords: [],
-          wildcardAllowance: 0,
-        }),
+      const data = await verifyWordWithFallback({
+        word: term,
+        poolSymbols: Array.from(ALL_ZHUYIN_SYMBOLS),
+        dictSettings: { general: true, bible: true, idiom: true },
+        usedWords: [],
+        wildcardAllowance: 0,
       });
-      const data = (await res.json()) as WordVerificationResult;
       setLiveResult(data);
     } catch {
       setLiveResult(null);
