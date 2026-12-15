@@ -8,6 +8,7 @@ import {
   Link2,
   LogOut,
   Maximize2,
+  Palette,
   Plus,
   QrCode,
   RefreshCw,
@@ -18,24 +19,48 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { MultiplayerApi } from '../hooks/useMultiplayer.ts';
-import { getTitleDef } from '../shared/achievements.ts';
-import { JOB_LIST, JOBS, STAGE_LIST, STAGES, getScaledBossPreview } from '../shared/jobs.ts';
+import {
+  getPoolSkinTheme,
+  getTitleDef,
+  type PoolSkinId,
+  type TravelerTitleId,
+} from '../shared/achievements.ts';
+import { JOB_LIST, JOBS, STAGES, getScaledBossPreview } from '../shared/jobs.ts';
 import type { DictionarySettings, JobId, StageId } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
+import { AdventureChapterSelector } from './AdventureChapterSelector.tsx';
 import { Hd2dAvatarButton } from './Hd2dAvatarButton.tsx';
 import { HeroPixelSprite } from './PixelSprites.tsx';
 
 interface MultiplayerHubViewProps {
   mp: MultiplayerApi;
   playerId: string;
+  nickname: string;
+  equippedTitleId: TravelerTitleId;
+  equippedPoolSkinId: PoolSkinId;
+  onOpenAchievements: (tab?: 'achievements' | 'titles' | 'skins') => void;
   initialMode: 'coop' | 'pvp';
   initialJoinCode?: string | null;
   onBack: () => void;
 }
 
+function getJobPassiveForMode(jobId: JobId, mode: 'coop' | 'pvp'): string {
+  if (mode === 'pvp' && jobId === 'warrior') {
+    return '輸入 3 字以上長詞／成語／聖經時，額外追加 1 層破盾！';
+  }
+  if (mode === 'pvp' && jobId === 'thief') {
+    return '輸入 3 字以上長詞／成語／聖經時，額外獲得 +1 能量！';
+  }
+  return JOBS[jobId].wordBonusSummary;
+}
+
 export function MultiplayerHubView({
   mp,
   playerId,
+  nickname,
+  equippedTitleId,
+  equippedPoolSkinId,
+  onOpenAchievements,
   initialMode,
   initialJoinCode,
   onBack,
@@ -51,6 +76,9 @@ export function MultiplayerHubView({
   const [joinCode, setJoinCode] = useState(initialJoinCode ?? '');
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
+
+  const equippedTitle = getTitleDef(equippedTitleId);
+  const equippedSkin = getPoolSkinTheme(equippedPoolSkinId);
 
   const toggleCreateDict = (key: keyof DictionarySettings) => {
     const next = { ...createDict, [key]: !createDict[key] };
@@ -105,6 +133,35 @@ export function MultiplayerHubView({
             <p className="text-xs text-[#a6a092] mt-1">
               讓好友掃描右側 QR Code 或輸入 4 位數字房號即可跨裝置直接加入，房主也可加入電腦補齊陣容。
             </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#94a3b8]">
+              <span>
+                頭銜：
+                <strong
+                  className="font-display"
+                  style={{
+                    color: equippedTitle.colorHex,
+                    textShadow: `0 0 8px ${equippedTitle.glowHex}`,
+                  }}
+                >
+                  《{equippedTitle.name}》
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                卡池外觀：<strong style={{ color: equippedSkin.accentHex }}>{equippedSkin.name}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playCursor();
+                  onOpenAchievements('skins');
+                }}
+                className="inline-flex items-center gap-1 text-[#fde68a] hover:text-white underline underline-offset-4 cursor-pointer"
+              >
+                <Palette className="w-3 h-3" />
+                更換外觀
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -216,100 +273,158 @@ export function MultiplayerHubView({
                   return (
                     <div
                       key={slot.id}
-                      className={`rounded-lg p-3.5 border flex items-center gap-3.5 ${
+                      className={`rounded-lg p-3.5 border flex flex-col gap-2.5 ${
                         isMe
                           ? 'bg-[#1f1c16] border-[#e0b354]'
                           : 'bg-[#141824] border-[#2c3447]'
                       }`}
                     >
-                      <div className="relative shrink-0">
-                        <span
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute -inset-1.5 rounded-full blur-md ${
-                            isMe ? 'opacity-85 animate-hd2d-halo' : 'opacity-45'
-                          }`}
-                          style={{
-                            background: `radial-gradient(circle, ${job.accentHex}70 0%, transparent 72%)`,
-                          }}
-                        />
-                        <div
-                          className="relative"
-                          style={{
-                            filter: `drop-shadow(0 0 8px ${job.accentHex}99)`,
-                          }}
-                        >
-                          <HeroPixelSprite jobId={slot.jobId} size={68} facing="right" />
+                      <div className="flex items-center gap-3.5">
+                        <div className="relative shrink-0">
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute -inset-1.5 rounded-full blur-md ${
+                              isMe ? 'opacity-85 animate-hd2d-halo' : 'opacity-45'
+                            }`}
+                            style={{
+                              background: `radial-gradient(circle, ${job.accentHex}70 0%, transparent 72%)`,
+                            }}
+                          />
+                          <div
+                            className="relative"
+                            style={{
+                              filter: `drop-shadow(0 0 8px ${job.accentHex}99)`,
+                            }}
+                          >
+                            <HeroPixelSprite jobId={slot.jobId} size={68} facing="right" />
+                          </div>
                         </div>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        {!slot.isBot && slot.titleId && (() => {
-                          const titleDef = getTitleDef(slot.titleId);
-                          return (
-                            <div
-                              className="text-[10px] font-display font-bold truncate leading-tight"
-                              style={{
-                                color: titleDef.colorHex,
-                                textShadow: `0 0 8px ${titleDef.glowHex}`,
-                              }}
-                            >
-                              《{titleDef.name}》
-                            </div>
-                          );
-                        })()}
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-sm text-[#f3efe6] truncate">
-                            {slot.name}
-                          </span>
-                          {isSlotHost && <Crown className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />}
-                          {slot.isBot && (
-                            <span className="text-[10px] text-[#7dd3fc] shrink-0">電腦</span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#b5ae9f] mt-0.5">
-                          {job.name} · {job.title}
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-2 text-[11px]">
-                          {room.mode === 'pvp' && (
+                        <div className="min-w-0 flex-1">
+                          {!slot.isBot && slot.titleId && (() => {
+                            const titleDef = getTitleDef(slot.titleId);
+                            return (
+                              <div
+                                className="text-[10px] font-display font-bold truncate leading-tight"
+                                style={{
+                                  color: titleDef.colorHex,
+                                  textShadow: `0 0 8px ${titleDef.glowHex}`,
+                                }}
+                              >
+                                《{titleDef.name}》
+                              </div>
+                            );
+                          })()}
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-sm text-[#f3efe6] truncate">
+                              {slot.name}
+                            </span>
+                            {isSlotHost && <Crown className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />}
+                            {slot.isBot && (
+                              <span className="text-[10px] text-[#7dd3fc] shrink-0">電腦</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#b5ae9f] mt-0.5">
+                            {job.name} · {job.title}
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-2 text-[11px]">
+                            {room.mode === 'pvp' && (
+                              <span
+                                className={
+                                  slot.team === 'red' ? 'text-[#fb7185] font-semibold' : 'text-[#38bdf8] font-semibold'
+                                }
+                              >
+                                {slot.team === 'red' ? '紅隊' : '藍隊'}
+                              </span>
+                            )}
                             <span
                               className={
-                                slot.team === 'red' ? 'text-[#fb7185] font-semibold' : 'text-[#38bdf8] font-semibold'
+                                !slot.isBot && !slot.connected
+                                  ? 'text-[#fbbf24]'
+                                  : slot.ready || isSlotHost
+                                    ? 'text-[#34d399]'
+                                    : 'text-[#94a3b8]'
                               }
                             >
-                              {slot.team === 'red' ? '紅隊' : '藍隊'}
+                              {!slot.isBot && !slot.connected
+                                ? '重連中…'
+                                : isSlotHost
+                                  ? '房主'
+                                  : slot.ready
+                                    ? '已準備'
+                                    : '準備中…'}
                             </span>
-                          )}
-                          <span
-                            className={
-                              !slot.isBot && !slot.connected
-                                ? 'text-[#fbbf24]'
-                                : slot.ready || isSlotHost
-                                  ? 'text-[#34d399]'
-                                  : 'text-[#94a3b8]'
-                            }
-                          >
-                            {!slot.isBot && !slot.connected
-                              ? '重連中…'
-                              : isSlotHost
-                                ? '房主'
-                                : slot.ready
-                                  ? '已準備'
-                                  : '準備中…'}
-                          </span>
+                          </div>
                         </div>
+                        {isHost && slot.isBot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sound.playCursor();
+                              mp.removeBot(slot.id);
+                            }}
+                            className="p-1.5 rounded border border-[#4c232b] text-[#fda4af] hover:bg-[#3b151e] cursor-pointer self-start"
+                            title="移除電腦"
+                            aria-label="移除電腦"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
+
                       {isHost && slot.isBot && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            sound.playCursor();
-                            mp.removeBot(slot.id);
-                          }}
-                          className="p-1.5 rounded border border-[#4c232b] text-[#fda4af] hover:bg-[#3b151e] cursor-pointer"
-                          title="移除電腦"
-                          aria-label="移除電腦"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="pt-2 border-t border-[#252c3f]">
+                          <div className="flex items-center justify-between text-[10px] text-[#8f9bb0] mb-1.5">
+                            <span>指派電腦職業</span>
+                            <span className="text-[#64748b]">同隊不可重複</span>
+                          </div>
+                          <div className="grid grid-cols-6 gap-1">
+                            {JOB_LIST.map((candidateJob) => {
+                              const isSelected = slot.jobId === candidateJob.id;
+                              const takenBy = room.slots.find(
+                                (s) =>
+                                  s.id !== slot.id &&
+                                  s.team === slot.team &&
+                                  s.jobId === candidateJob.id
+                              );
+                              const isDisabled = Boolean(takenBy);
+                              return (
+                                <button
+                                  key={candidateJob.id}
+                                  type="button"
+                                  disabled={isDisabled}
+                                  title={
+                                    takenBy
+                                      ? `「${takenBy.name}」已選 ${candidateJob.name}（同隊不可重複）`
+                                      : `切換為 ${candidateJob.name}（${candidateJob.title}）`
+                                  }
+                                  onClick={() => {
+                                    if (isDisabled || isSelected) return;
+                                    sound.playCursor();
+                                    mp.setBotJob(slot.id, candidateJob.id);
+                                  }}
+                                  style={
+                                    isSelected
+                                      ? {
+                                          borderColor: candidateJob.accentHex,
+                                          backgroundColor: `${candidateJob.accentHex}28`,
+                                          color: '#fef08a',
+                                        }
+                                      : undefined
+                                  }
+                                  className={`py-1 px-1 rounded border text-[11px] font-semibold transition-all text-center ${
+                                    isSelected
+                                      ? 'shadow-[0_0_8px_rgba(224,179,84,0.22)] cursor-default'
+                                      : isDisabled
+                                      ? 'border-[#202636] bg-[#0e111a] text-[#525c70] opacity-40 line-through cursor-not-allowed'
+                                      : 'border-[#2c3447] bg-[#101420] text-[#cbd5e1] hover:border-[#e0b354]/60 hover:text-white cursor-pointer'
+                                  }`}
+                                >
+                                  {candidateJob.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
                     </div>
                   );
@@ -331,7 +446,9 @@ export function MultiplayerHubView({
               <div className="hd2d-panel rounded-lg p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <h3 className="font-display text-base font-bold text-[#e0b354]">
-                    選擇我的職業（六大職業自由挑選）
+                    {room.mode === 'pvp'
+                      ? '選擇我的職業（同隊不可重複 · 敵我可重複）'
+                      : '選擇我的職業（同隊職業不可重複）'}
                   </h3>
                   {room.mode === 'pvp' && (
                     <div className="flex items-center gap-1 p-1 bg-[#121622] rounded-md border border-[#2d3446]">
@@ -364,18 +481,31 @@ export function MultiplayerHubView({
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {JOB_LIST.map((job) => {
                     const active = mySlot.jobId === job.id;
+                    const takenByTeammate = room.slots.find(
+                      (s) => s.id !== mySlot.id && s.team === mySlot.team && s.jobId === job.id
+                    );
+                    const isTaken = Boolean(takenByTeammate);
                     return (
                       <Hd2dAvatarButton
                         key={job.id}
                         accentHex={job.accentHex}
                         active={active}
+                        disabled={isTaken}
+                        title={
+                          takenByTeammate
+                            ? `「${takenByTeammate.name}」已選擇 ${job.name}（同隊不可重複）`
+                            : `${job.name} · ${job.title}`
+                        }
                         onClick={() => {
+                          if (isTaken) return;
                           sound.playCursor();
                           mp.selectJob(job.id);
                         }}
                         className={`text-left p-2.5 rounded-md border transition-all ${
                           active
                             ? 'bg-[#251f14] text-[#fef08a]'
+                            : isTaken
+                            ? 'bg-[#10131d]/75 border-[#252b3b] text-[#768097] opacity-50'
                             : 'bg-[#141824] border-[#2b3245] text-[#d6cfc0] hover:border-[#685a3d]'
                         }`}
                         contentClassName="flex items-center gap-2.5 w-full"
@@ -384,31 +514,74 @@ export function MultiplayerHubView({
                           <span
                             aria-hidden="true"
                             className={`pointer-events-none absolute -inset-1.5 rounded-full blur-sm transition-opacity ${
-                              active ? 'opacity-90 animate-hd2d-halo' : 'opacity-20 group-hover:opacity-75'
+                              active
+                                ? 'opacity-90 animate-hd2d-halo'
+                                : isTaken
+                                ? 'opacity-0'
+                                : 'opacity-20 group-hover:opacity-75'
                             }`}
                             style={{
                               background: `radial-gradient(circle, ${job.accentHex}75 0%, transparent 72%)`,
                             }}
                           />
                           <div
-                            className="relative transition-transform duration-200 group-hover:scale-105"
+                            className={`relative transition-transform duration-200 ${
+                              isTaken ? 'grayscale opacity-70' : 'group-hover:scale-105'
+                            }`}
                             style={{
                               filter: active
                                 ? `drop-shadow(0 0 8px ${job.accentHex}cc)`
+                                : isTaken
+                                ? undefined
                                 : `drop-shadow(0 0 4px ${job.accentHex}44)`,
                             }}
                           >
                             <HeroPixelSprite jobId={job.id} size={42} facing="right" />
                           </div>
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="text-sm font-bold truncate">{job.name}</div>
-                          <div className="text-[10px] text-[#9ea6b8] truncate">{job.title}</div>
+                          {takenByTeammate ? (
+                            <div className="text-[10px] text-[#f59e0b] truncate">
+                              隊友已選 · {takenByTeammate.name}
+                            </div>
+                          ) : (
+                            <div className="text-[10px] text-[#9ea6b8] truncate">{job.title}</div>
+                          )}
                         </div>
                       </Hd2dAvatarButton>
                     );
                   })}
                 </div>
+
+                {/* Selected Job Stats & Passive Preview Strip (matches Solo Setup detail parity) */}
+                {(() => {
+                  const selectedJob = JOBS[mySlot.jobId];
+                  const displayedHp =
+                    room.mode === 'pvp' ? Math.round(selectedJob.maxHp * 3.2) : selectedJob.maxHp;
+                  return (
+                    <div
+                      className="mt-3 px-3.5 py-2.5 rounded-md bg-[#111522] border"
+                      style={{ borderColor: `${selectedJob.accentHex}55` }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-display font-bold text-[#f3efe6]">
+                          {selectedJob.name} ·{' '}
+                          <span style={{ color: selectedJob.accentHex }}>{selectedJob.title}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-[#94a3b8]">
+                          HP {displayedHp} · 攻 {selectedJob.atk}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#cbd5e1] leading-snug">
+                        {selectedJob.roleSummary}
+                      </p>
+                      <p className="mt-1 text-[11px] text-[#34d399] leading-snug">
+                        被動：{getJobPassiveForMode(selectedJob.id, room.mode)}
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -468,7 +641,7 @@ export function MultiplayerHubView({
 
               <div>
                 <h3 className="font-display text-base font-bold text-[#e0b354] mb-2">
-                  戰鬥模式與場景
+                  {room.mode === 'coop' ? '選擇冒險章節' : '戰鬥模式與場景'}
                 </h3>
                 <div className="grid grid-cols-2 gap-2">
                   {(['coop', 'pvp'] as const).map((m) => (
@@ -488,35 +661,27 @@ export function MultiplayerHubView({
                   ))}
                 </div>
 
-                <div className="mt-3 space-y-1.5">
-                  {STAGE_LIST.map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      disabled={!isHost}
-                      onClick={() => mp.updateSettings({ stageId: st.id })}
-                      className={`w-full text-left px-3 py-2 rounded border text-xs flex items-center justify-between cursor-pointer disabled:cursor-default ${
-                        room.stageId === st.id
-                          ? 'bg-[#1d2435] border-[#e0b354]/70 text-[#f3efe6]'
-                          : 'bg-[#121622] border-[#293042] text-[#94a3b8]'
-                      }`}
-                    >
-                      <span className="font-medium">
-                        {st.chapter} · {st.name}
-                      </span>
-                      <span>{st.difficulty}</span>
-                    </button>
-                  ))}
+                <div className="mt-3">
+                  <AdventureChapterSelector
+                    stageId={room.stageId}
+                    onSelect={(nextStage) => mp.updateSettings({ stageId: nextStage })}
+                    partySize={Math.max(2, room.slots.length)}
+                    disabled={!isHost}
+                    mode={room.mode}
+                    layout="stack"
+                  />
                 </div>
 
-                {/* Live Party-Size Boss Scaling Preview (Co-op only) */}
+                {/* Live Party-Size Boss Scaling Preview (Co-op only; matches AdventureChapterSelector minimum 2-player scaling) */}
                 {room.mode === 'coop' && (() => {
-                  const preview = getScaledBossPreview(room.stageId, room.slots.length);
+                  const effectivePartySize = Math.max(2, room.slots.length);
+                  const preview = getScaledBossPreview(room.stageId, effectivePartySize);
                   return (
                     <div className="mt-3 rounded-md bg-[#111522] border border-[#e0b354]/35 p-3 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-bold text-[#e0b354]">
-                          首領強度：{preview.scaling.tierLabel}（{room.slots.length} 人）
+                          首領強度：{preview.scaling.tierLabel}（{effectivePartySize} 人
+                          {room.slots.length < 2 ? '起' : ''}）
                         </span>
                         <span className="font-mono text-[11px] text-[#fb7185] font-semibold">
                           HP ×{preview.scaling.hpMultiplier.toFixed(2)}
@@ -700,8 +865,39 @@ export function MultiplayerHubView({
           </p>
         </div>
 
-        <div className="text-xs text-[#b5ae9f]">
-          連線伺服器：{mp.connected ? '已連線' : '連線中…'}
+        <div className="text-right space-y-1">
+          <div className="text-xs text-[#b5ae9f]">
+            <span
+              className="font-display font-bold mr-1"
+              style={{
+                color: equippedTitle.colorHex,
+                textShadow: `0 0 10px ${equippedTitle.glowHex}`,
+              }}
+            >
+              《{equippedTitle.name}》
+            </span>
+            <span className="font-semibold text-[#f3efe6]">{nickname.trim() || '旅人'}</span>
+          </div>
+          <div className="flex items-center justify-end gap-2 text-[11px] text-[#94a3b8]">
+            <span>
+              卡池外觀：<strong style={{ color: equippedSkin.accentHex }}>{equippedSkin.name}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                onOpenAchievements('skins');
+              }}
+              className="inline-flex items-center gap-1 text-[#fde68a] hover:text-white underline underline-offset-4 cursor-pointer"
+            >
+              <Palette className="w-3 h-3" />
+              更換外觀
+            </button>
+          </div>
+          <div className="text-[11px] text-[#94a3b8]">
+            連線伺服器：{mp.connected ? '已連線' : '連線中…'}
+          </div>
         </div>
       </div>
 
@@ -716,7 +912,7 @@ export function MultiplayerHubView({
 
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Create Room Panel */}
-        <div className="lg:col-span-5 hd2d-panel rounded-lg p-5 space-y-4">
+        <div className="lg:col-span-7 hd2d-panel rounded-lg p-5 space-y-4">
           <h2 className="font-display text-lg font-bold text-[#e0b354]">建立新房間</h2>
 
           <div className="grid grid-cols-2 gap-2">
@@ -780,26 +976,47 @@ export function MultiplayerHubView({
                 );
               })}
             </div>
+            {/* Selected Job Stats & Passive Preview Strip */}
+            {(() => {
+              const selectedJob = JOBS[createJob];
+              const displayedHp =
+                createMode === 'pvp' ? Math.round(selectedJob.maxHp * 3.2) : selectedJob.maxHp;
+              return (
+                <div
+                  className="mt-2.5 px-3 py-2 rounded-md bg-[#111522] border"
+                  style={{ borderColor: `${selectedJob.accentHex}55` }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-display font-bold text-[#f3efe6]">
+                      {selectedJob.name} ·{' '}
+                      <span style={{ color: selectedJob.accentHex }}>{selectedJob.title}</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px] text-[#94a3b8]">
+                      HP {displayedHp} · 攻 {selectedJob.atk}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#cbd5e1] leading-snug">
+                    {selectedJob.roleSummary}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#34d399] leading-snug">
+                    被動：{getJobPassiveForMode(selectedJob.id, createMode)}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
 
           <div>
-            <div className="text-xs text-[#b5ae9f] mb-1.5">戰鬥場景</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {STAGE_LIST.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setCreateStage(s.id)}
-                  className={`py-2 px-2 rounded border text-xs font-medium cursor-pointer ${
-                    createStage === s.id
-                      ? 'bg-[#1c2436] border-[#e0b354] text-[#f3efe6]'
-                      : 'bg-[#141824] border-[#2b3245] text-[#94a3b8]'
-                  }`}
-                >
-                  {s.name}
-                </button>
-              ))}
+            <div className="text-xs font-semibold text-[#e0b354] mb-2">
+              {createMode === 'coop' ? '選擇冒險章節' : '選擇競技場場景'}
             </div>
+            <AdventureChapterSelector
+              stageId={createStage}
+              onSelect={setCreateStage}
+              partySize={2}
+              mode={createMode}
+              layout="grid"
+            />
           </div>
 
           <div>
@@ -807,7 +1024,7 @@ export function MultiplayerHubView({
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  { key: 'general', label: '一般詞語' },
+                  { key: 'general', label: '一般常用詞' },
                   { key: 'bible', label: '聖經詞語' },
                   { key: 'idiom', label: '四字成語' },
                 ] as const
@@ -852,7 +1069,7 @@ export function MultiplayerHubView({
         </div>
 
         {/* Right: Join by Code + Live Public Room List */}
-        <div className="lg:col-span-7 space-y-5">
+        <div className="lg:col-span-5 space-y-5">
           {/* Direct Code Join */}
           <div className="hd2d-panel rounded-lg p-5">
             <h2 className="font-display text-lg font-bold text-[#e0b354] mb-3">

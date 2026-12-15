@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  BookOpen,
+  ArrowRight,
   Clock,
   Flame,
   LogOut,
@@ -22,12 +22,13 @@ import {
 } from '../shared/achievements.ts';
 import { computeBattleMvp } from '../shared/battleEngine.ts';
 import { getCategoryLabel } from '../shared/dictionary.ts';
-import { JOBS, STAGES, getBossPartyScaling } from '../shared/jobs.ts';
+import { JOBS, STAGES, getBossPartyScaling, getNextStage } from '../shared/jobs.ts';
 import type {
   BattleState,
   Combatant,
   WordSubmitFeedback,
 } from '../shared/types.ts';
+import { preloadChromaKeyedCombatVfx } from '../utils/chromaKeyVfx.ts';
 import { sound } from '../utils/sound.ts';
 import { STAGE_BACKDROPS, STAGE_FALLBACK_GRADIENTS } from '../utils/stageAssets.ts';
 import {
@@ -37,8 +38,18 @@ import {
   type ActiveSkillVfx,
   type ActiveWordVfx,
 } from './BattleStageVfx.tsx';
+import {
+  BossBreakAmbientOverlay,
+  StatusIconBadge,
+  UnitHitReactionOverlay,
+  UnitStatusBurstOverlay,
+  type HitReactionKind,
+  type HitReactionState,
+  type UnitStatusBurst,
+  type UnitStatusBurstKind,
+} from './HitReactionEffects.tsx';
 import { MvpVictorySpotlight } from './MvpVictorySpotlight.tsx';
-import { HeroPixelSprite, MonsterPixelSprite } from './PixelSprites.tsx';
+import { HeroPixelSprite, MonsterPixelSprite, preloadHitSprites } from './PixelSprites.tsx';
 import { StageAtmosphereHud, StageAtmosphereOverlay } from './StageAtmosphereLayer.tsx';
 import { ZhuyinPoolPanel } from './ZhuyinPoolPanel.tsx';
 
@@ -53,10 +64,11 @@ interface BattleArenaProps {
   onSubmitWord: (word: string, targetId?: string) => void;
   onCastSkill: (params: { skillId: string; targetId?: string }) => void;
   onTogglePause: () => void;
-  onRedrawPool: () => void;
+  onRedrawPool?: () => void;
   onRestartOrLobby: () => void;
+  onNextStage?: () => void;
   onExit: () => void;
-  onOpenCompendium: () => void;
+  onOpenCompendium?: () => void;
   poolSkinId?: PoolSkinId;
   battleNewUnlocks?: AchievementDefinition[];
   onOpenAchievements?: (tab?: 'achievements' | 'titles' | 'skins') => void;
@@ -94,6 +106,83 @@ function getBossActionMotionClass(monsterKey?: string): string {
   return 'animate-boss-slam';
 }
 
+function getHeroHitMotionClass(
+  jobId: Combatant['jobId'],
+  facing: 'left' | 'right',
+  kind: HitReactionKind,
+): string {
+  // Left-side heroes face RIGHT and recoil LEFT; PvP Blue-side heroes face LEFT and recoil RIGHT
+  const recoilDir = facing === 'right' ? 'left' : 'right';
+  if (kind === 'guard') return `animate-hit-guard-${recoilDir}`;
+  if (kind === 'crit' || kind === 'heavy' || kind === 'break') return `animate-hit-heavy-${recoilDir}`;
+  if (jobId === 'warrior') return `animate-hit-warrior-${recoilDir}`;
+  if (jobId === 'hunter' || jobId === 'thief') return `animate-hit-agile-${recoilDir}`;
+  return `animate-hit-caster-${recoilDir}`;
+}
+
+function getBossHitMotionClass(monsterKey: string | undefined, kind: HitReactionKind): string {
+  if (kind === 'break') return 'animate-boss-hit-break';
+  if (kind === 'crit' || kind === 'heavy') return 'animate-boss-hit-heavy';
+  if (kind === 'guard') return 'animate-hit-guard-right';
+  if (monsterKey === 'ember_drake' || monsterKey === 'ember_sentinel') return 'animate-boss-hit-drake';
+  if (monsterKey === 'astral_archon' || monsterKey === 'astral_wraith') return 'animate-boss-hit-astral';
+  return 'animate-boss-hit-treant';
+}
+
+function getHitReactionDurationMs(kind: HitReactionKind, isBoss: boolean): number {
+  if (kind === 'break') return 740;
+  if (kind === 'crit' || kind === 'heavy') return isBoss ? 640 : 600;
+  if (kind === 'guard') return 420;
+  return isBoss ? 560 : 500;
+}
+
+function classifyTargetHitReaction(
+  target: Combatant | undefined,
+  opts: {
+    hitWeakness?: boolean;
+    triggeredBreak?: boolean;
+    isUltimate?: boolean;
+    isCrit?: boolean;
+    isHeavyBossHit?: boolean;
+    recentEvents: BattleState['recentFloatingEvents'];
+  },
+  now: number,
+): HitReactionState {
+  if (opts.triggeredBreak) {
+    return { kind: 'break', timestamp: now };
+  }
+
+  if (target) {
+    const targetEvents = opts.recentEvents.filter((e) => e.targetId === target.id).slice(-3);
+    const invBlocked =
+      target.buffs.invincibleMs > 0 ||
+      targetEvents.some((e) => e.value.includes('無敵') || e.value.includes('聖城'));
+    if (invBlocked) {
+      return { kind: 'guard', timestamp: now, isInvincible: true };
+    }
+
+    const shieldBlocked =
+      target.buffs.guardMs > 0 ||
+      target.buffs.shieldHp > 0 ||
+      targetEvents.some(
+        (e) => e.value.includes('護盾') || e.value.includes('格擋') || e.value.includes('吸收'),
+      );
+    if (shieldBlocked && !target.isMonster) {
+      return { kind: 'guard', timestamp: now, isInvincible: false };
+    }
+  }
+
+  if (opts.isCrit) {
+    return { kind: 'crit', timestamp: now };
+  }
+
+  if (opts.hitWeakness || opts.isUltimate || opts.isHeavyBossHit) {
+    return { kind: 'heavy', timestamp: now };
+  }
+
+  return { kind: 'normal', timestamp: now };
+}
+
 export function BattleArena({
   battle,
   myCombatantId,
@@ -105,10 +194,9 @@ export function BattleArena({
   onSubmitWord,
   onCastSkill,
   onTogglePause,
-  onRedrawPool,
   onRestartOrLobby,
+  onNextStage,
   onExit,
-  onOpenCompendium,
   poolSkinId = 'classic_filigree',
   battleNewUnlocks = [],
   onOpenAchievements,
@@ -122,12 +210,118 @@ export function BattleArena({
   const [activeSkillVfx, setActiveSkillVfx] = useState<ActiveSkillVfx | null>(null);
   const [stageShakeKey, setStageShakeKey] = useState(0);
   const [lungingIds, setLungingIds] = useState<Record<string, number>>({});
-  const [hittingIds, setHittingIds] = useState<Record<string, number>>({});
+  const [hitReactions, setHitReactions] = useState<Record<string, HitReactionState>>({});
+  const [unitStatusBursts, setUnitStatusBursts] = useState<Record<string, UnitStatusBurst[]>>({});
   const [heroClickPulses, setHeroClickPulses] = useState<Record<string, number>>({});
+  const [stageHeight, setStageHeight] = useState<number>(360);
 
+  const stageSectionRef = useRef<HTMLElement | null>(null);
   const lastAnimIdRef = useRef<string | null>(null);
   const lastWordIdRef = useRef<string | null>(null);
   const lastPhaseRef = useRef<1 | 2>(1);
+  const hitTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const lungeTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const statusBurstTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const recentBurstKeyTsRef = useRef<Map<string, number>>(new Map());
+  const seenFloatingEventIdsRef = useRef<Set<string>>(new Set());
+  const prevStatusSnapshotRef = useRef<Map<string, { atkUp: boolean; defDown: boolean }>>(new Map());
+  const skillVfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Measure actual stage height so Hero & Boss sprites always fit cleanly inside any viewport without clipping
+  useEffect(() => {
+    const el = stageSectionRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) setStageHeight(h);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const scheduleLungeClear = (unitId: string, timestamp: number, durationMs = 540) => {
+    const prevTimer = lungeTimersRef.current.get(unitId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
+      lungeTimersRef.current.delete(unitId);
+      setLungingIds((prev) => {
+        if (prev[unitId] !== timestamp) return prev;
+        const copy = { ...prev };
+        delete copy[unitId];
+        return copy;
+      });
+    }, durationMs);
+    lungeTimersRef.current.set(unitId, timer);
+  };
+
+  const scheduleHitReactionClear = (unitId: string, timestamp: number, durationMs: number) => {
+    const prevTimer = hitTimersRef.current.get(unitId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
+      hitTimersRef.current.delete(unitId);
+      setHitReactions((prev) => {
+        if (prev[unitId]?.timestamp !== timestamp) return prev;
+        const copy = { ...prev };
+        delete copy[unitId];
+        return copy;
+      });
+    }, durationMs);
+    hitTimersRef.current.set(unitId, timer);
+  };
+
+  const pushUnitStatusBurst = (unitId: string, kind: UnitStatusBurstKind) => {
+    const now = Date.now();
+    const dedupeKey = `${unitId}:${kind}`;
+    const lastTs = recentBurstKeyTsRef.current.get(dedupeKey) ?? 0;
+    if (now - lastTs < 240) return;
+    recentBurstKeyTsRef.current.set(dedupeKey, now);
+
+    const burstId = `${kind}_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    const burst: UnitStatusBurst = { id: burstId, kind, timestamp: now };
+    setUnitStatusBursts((prev) => ({
+      ...prev,
+      [unitId]: [...(prev[unitId] ?? []).slice(-3), burst],
+    }));
+
+    const durationMs =
+      kind === 'heal' ? 980 : kind === 'buff_atk' || kind === 'debuff_def' ? 900 : 840;
+    const timer = setTimeout(() => {
+      statusBurstTimersRef.current.delete(timer);
+      setUnitStatusBursts((prev) => {
+        const list = prev[unitId];
+        if (!list) return prev;
+        const filtered = list.filter((item) => item.id !== burstId);
+        if (filtered.length === 0) {
+          const copy = { ...prev };
+          delete copy[unitId];
+          return copy;
+        }
+        return { ...prev, [unitId]: filtered };
+      });
+    }, durationMs);
+    statusBurstTimersRef.current.add(timer);
+  };
+
+  // Preload all hit-pose & attack-pose sprites and chroma-keyed combat VFX on mount; clean up timers on unmount
+  useEffect(() => {
+    preloadHitSprites();
+    preloadChromaKeyedCombatVfx();
+    const hitTimersMap = hitTimersRef.current;
+    const lungeTimersMap = lungeTimersRef.current;
+    const statusTimersSet = statusBurstTimersRef.current;
+    return () => {
+      for (const timer of hitTimersMap.values()) clearTimeout(timer);
+      hitTimersMap.clear();
+      for (const timer of lungeTimersMap.values()) clearTimeout(timer);
+      lungeTimersMap.clear();
+      for (const timer of statusTimersSet.values()) clearTimeout(timer);
+      statusTimersSet.clear();
+      if (skillVfxTimerRef.current) clearTimeout(skillVfxTimerRef.current);
+    };
+  }, []);
 
   const me = useMemo(
     () => battle.combatants.find((c) => c.id === myCombatantId) ?? null,
@@ -138,6 +332,27 @@ export function BattleArena({
   const myLastUnlocked = myCombatantId
     ? (battle.lastUnlockedByCombatantId[myCombatantId] ?? null)
     : null;
+
+  const isMyEnergyFull = Boolean(
+    me && me.alive && battle.status === 'ongoing' && me.energy >= me.maxEnergy,
+  );
+
+  // Single-trigger MAX energy chime when transitioning from < maxEnergy to full 10/10
+  const prevEnergyRef = useRef<number>(me?.energy ?? 0);
+  useEffect(() => {
+    const curr = me?.energy ?? 0;
+    const maxE = me?.maxEnergy ?? 10;
+    if (
+      battle.status === 'ongoing' &&
+      !battle.paused &&
+      me?.alive &&
+      prevEnergyRef.current < maxE &&
+      curr >= maxE
+    ) {
+      sound.playMaxEnergy();
+    }
+    prevEnergyRef.current = curr;
+  }, [me?.energy, me?.maxEnergy, me?.alive, battle.status, battle.paused]);
 
   const leftSide = useMemo(
     () =>
@@ -209,16 +424,35 @@ export function BattleArena({
 
     const now = Date.now();
     setLungingIds((prev) => ({ ...prev, [anim.actorId]: now }));
+    scheduleLungeClear(anim.actorId, now, vfx.isUltimate ? 680 : 560);
 
     if (!vfx.isSupport) {
-      const nextHits: Record<string, number> = {};
+      const nextHits: Record<string, HitReactionState> = {};
       for (const tid of anim.targetIds) {
-        if (tid !== anim.actorId) nextHits[tid] = now;
+        if (tid === anim.actorId) continue;
+        const targetUnit = battle.combatants.find((c) => c.id === tid);
+        const reaction = classifyTargetHitReaction(
+          targetUnit,
+          {
+            hitWeakness: anim.hitWeakness,
+            triggeredBreak: anim.triggeredBreak,
+            isUltimate: anim.isUltimate,
+            isCrit: anim.isCrit,
+            isHeavyBossHit: vfx.actorIsMonster && (vfx.isAoe || battle.bossPhase === 2),
+            recentEvents: battle.recentFloatingEvents,
+          },
+          now,
+        );
+        nextHits[tid] = reaction;
+        const dur = getHitReactionDurationMs(reaction.kind, Boolean(targetUnit?.isMonster));
+        scheduleHitReactionClear(tid, now, dur);
       }
-      setHittingIds((prev) => ({ ...prev, ...nextHits }));
+      if (Object.keys(nextHits).length > 0) {
+        setHitReactions((prev) => ({ ...prev, ...nextHits }));
+      }
     }
 
-    if (anim.triggeredBreak || anim.isUltimate || vfx.actorIsMonster) {
+    if (anim.triggeredBreak || anim.isUltimate || anim.isCrit || vfx.actorIsMonster) {
       setStageShakeKey((k) => k + 1);
     }
 
@@ -229,15 +463,14 @@ export function BattleArena({
     } else if (vfx.isSupport) {
       sound.playHeal();
     } else {
-      sound.playHit(false);
+      sound.playHit(Boolean(anim.hitWeakness || anim.isCrit));
     }
 
-    const cleanupTimer = setTimeout(() => {
+    if (skillVfxTimerRef.current) clearTimeout(skillVfxTimerRef.current);
+    skillVfxTimerRef.current = setTimeout(() => {
       setActiveSkillVfx((curr) => (curr?.id === vfx.id ? null : curr));
     }, 1350);
-
-    return () => clearTimeout(cleanupTimer);
-  }, [battle.lastAnimation, battle.combatants]);
+  }, [battle.lastAnimation, battle.combatants, battle.bossPhase, battle.recentFloatingEvents]);
 
   // Trigger flying Word-Rune projectile & impact VFX on every valid word submitted!
   useEffect(() => {
@@ -250,31 +483,89 @@ export function BattleArena({
 
     const now = Date.now();
     setLungingIds((prev) => ({ ...prev, [ev.actorId]: now }));
+    scheduleLungeClear(ev.actorId, now, 520);
 
     const actorUnit = battle.combatants.find((c) => c.id === ev.actorId);
     const hitTarget =
       (ev.targetId ? battle.combatants.find((c) => c.id === ev.targetId) : undefined) ??
       battle.combatants.find((c) => c.isMonster && c.alive) ??
       battle.combatants.find((c) => c.alive && actorUnit && c.team !== actorUnit.team);
+
     if (hitTarget) {
-      setHittingIds((prev) => ({ ...prev, [hitTarget.id]: now }));
+      const reaction = classifyTargetHitReaction(
+        hitTarget,
+        {
+          hitWeakness: ev.hitWeakness,
+          triggeredBreak: ev.triggeredBreak,
+          isCrit: ev.isCrit,
+          recentEvents: battle.recentFloatingEvents,
+        },
+        now,
+      );
+      setHitReactions((prev) => ({ ...prev, [hitTarget.id]: reaction }));
+      const dur = getHitReactionDurationMs(reaction.kind, hitTarget.isMonster);
+      scheduleHitReactionClear(hitTarget.id, now, dur);
     }
 
     if (ev.triggeredBreak) {
       setStageShakeKey((k) => k + 1);
       sound.playBreak();
+    } else if (ev.isCrit) {
+      setStageShakeKey((k) => k + 1);
+      sound.playHit(true);
     } else if (ev.hitWeakness) {
       sound.playHit(true);
     } else if (ev.actorId === myCombatantId) {
       sound.playHit(false);
     }
 
-    const timer = setTimeout(() => {
+    setTimeout(() => {
       setWordVfxList((prev) => prev.filter((item) => item.id !== orb.id));
     }, 820);
+  }, [battle.lastWordEvent, battle.combatants, battle.recentFloatingEvents, myCombatantId]);
 
-    return () => clearTimeout(timer);
-  }, [battle.lastWordEvent, battle.combatants, myCombatantId]);
+  // Trigger anchored pixel VFX bursts for Heal, Poison DoT, Burn DoT, and DEF Down floating events
+  useEffect(() => {
+    const now = Date.now();
+    const seen = seenFloatingEventIdsRef.current;
+    for (const ev of battle.recentFloatingEvents) {
+      if (seen.has(ev.id)) continue;
+      seen.add(ev.id);
+      if (now - ev.timestamp > 1800) continue;
+      if (ev.tone === 'heal') {
+        pushUnitStatusBurst(ev.targetId, 'heal');
+      } else if (ev.tone === 'poison') {
+        pushUnitStatusBurst(ev.targetId, 'poison');
+      } else if (ev.tone === 'burn') {
+        pushUnitStatusBurst(ev.targetId, 'burn');
+      } else if (ev.tone === 'debuff') {
+        pushUnitStatusBurst(ev.targetId, 'debuff_def');
+      }
+    }
+    if (seen.size > 160) {
+      const keep = new Set(battle.recentFloatingEvents.map((e) => e.id));
+      seenFloatingEventIdsRef.current = keep;
+    }
+  }, [battle.recentFloatingEvents]);
+
+  // Trigger upward ATK Up buff cue & downward DEF Down debuff cue when status transitions on a unit
+  useEffect(() => {
+    const prevMap = prevStatusSnapshotRef.current;
+    for (const unit of battle.combatants) {
+      const atkUp = unit.buffs.atkUpMs > 0;
+      const defDown = unit.buffs.vulnMs > 0 || unit.isBroken;
+      const prev = prevMap.get(unit.id);
+      if (prev) {
+        if (!prev.atkUp && atkUp) {
+          pushUnitStatusBurst(unit.id, 'buff_atk');
+        }
+        if (!prev.defDown && defDown) {
+          pushUnitStatusBurst(unit.id, 'debuff_def');
+        }
+      }
+      prevMap.set(unit.id, { atkUp, defDown });
+    }
+  }, [battle.combatants]);
 
   useEffect(() => {
     if (battle.status === 'victory') {
@@ -347,13 +638,17 @@ export function BattleArena({
     const floaters = floatersByTarget.get(unit.id) ?? [];
     const job = unit.jobId ? JOBS[unit.jobId] : null;
     const lungeTs = lungingIds[unit.id] ?? 0;
-    const hitTs = hittingIds[unit.id] ?? 0;
-    const isLunging = Date.now() - lungeTs < 520;
-    const isHitting = Date.now() - hitTs < 460;
+    const hitReaction = hitReactions[unit.id] ?? null;
+    const hitTs = hitReaction?.timestamp ?? 0;
+    const isLunging = lungeTs > 0;
+    const isHitting = Boolean(hitReaction);
+    const isLowHp = unit.alive && unit.maxHp > 0 && unit.hp / unit.maxHp <= 0.3;
 
     // Slight classic JRPG diagonal formation offset ONLY for 2-member lines (avoid collisions in 3-4P 2x2 grid)
-    const staggerPx = total === 2 ? (idx % 2 === 0 ? 0 : facing === 'right' ? 18 : -18) : 0;
-    const spriteSize = total === 1 ? 112 : total === 2 ? 96 : 74;
+    const staggerPx = total === 2 ? (idx % 2 === 0 ? 0 : facing === 'right' ? 16 : -16) : 0;
+    const stageScale = stageHeight >= 350 ? 1 : stageHeight >= 280 ? 0.82 : 0.68;
+    const baseHeroSize = total === 1 ? 108 : total === 2 ? 92 : 70;
+    const spriteSize = Math.max(50, Math.round(baseHeroSize * stageScale));
 
     const jobAccent = job?.accentHex ?? '#e0b354';
     const pulseTs = heroClickPulses[unit.id] ?? 0;
@@ -377,7 +672,7 @@ export function BattleArena({
         style={staggerPx !== 0 ? { transform: `translateX(${staggerPx}px)` } : undefined}
         className={`group relative flex flex-col items-center select-none transition-opacity ${
           unit.alive ? 'cursor-pointer' : ''
-        } ${!unit.alive ? 'opacity-35 grayscale' : ''}`}
+        }`}
       >
         {/* Floating Events directly above sprite (compact anchor in 3-4P grid so row 2 never overlaps row 1 HUD) */}
         {floaters.length > 0 && (
@@ -386,16 +681,24 @@ export function BattleArena({
               <span
                 key={ev.id}
                 style={{ marginTop: `${eIdx * -18}px` }}
-                className={`block animate-float-damage font-display font-black text-sm whitespace-nowrap drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] ${
-                  ev.tone === 'break'
-                    ? 'text-[#facc15]'
-                    : ev.tone === 'damage'
-                      ? 'text-[#fb7185]'
-                      : ev.tone === 'heal'
-                        ? 'text-[#34d399]'
-                        : ev.tone === 'energy'
-                          ? 'text-[#38bdf8]'
-                          : 'text-[#fde68a]'
+                className={`block animate-float-damage font-display font-black whitespace-nowrap drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] ${
+                  ev.tone === 'crit'
+                    ? 'text-[#fef08a] text-base drop-shadow-[0_0_8px_rgba(239,68,68,0.95)]'
+                    : ev.tone === 'break'
+                      ? 'text-[#facc15] text-sm'
+                      : ev.tone === 'poison'
+                        ? 'text-[#a3e635] text-sm'
+                        : ev.tone === 'burn'
+                          ? 'text-[#fb923c] text-sm'
+                          : ev.tone === 'debuff'
+                            ? 'text-[#c084fc] text-sm'
+                            : ev.tone === 'damage'
+                              ? 'text-[#fb7185] text-sm'
+                              : ev.tone === 'heal'
+                                ? 'text-[#34d399] text-sm'
+                                : ev.tone === 'energy'
+                                  ? 'text-[#38bdf8] text-sm'
+                                  : 'text-[#fde68a] text-sm'
                 }`}
               >
                 {ev.value}
@@ -454,6 +757,13 @@ export function BattleArena({
           {unit.buffs.invincibleMs > 0 && unit.alive && (
             <div className="absolute -inset-3 rounded-full border-2 border-[#fde047] bg-[#facc15]/18 shadow-[0_0_24px_rgba(250,204,21,0.55)] pointer-events-none" />
           )}
+          {/* MAX 10/10 Energy Golden Charge Ring Aura on Player's Hero */}
+          {isMe && unit.alive && unit.energy >= unit.maxEnergy && unit.buffs.invincibleMs <= 0 && (
+            <div
+              aria-hidden="true"
+              className="absolute -inset-2.5 rounded-full border-2 border-[#facc15] bg-radial from-[#fef08a]/25 via-[#facc15]/10 to-transparent animate-max-energy-aura pointer-events-none"
+            />
+          )}
           {/* Guard / Shield Aura */}
           {unit.buffs.invincibleMs <= 0 && (unit.buffs.shieldHp > 0 || unit.buffs.guardMs > 0) && unit.alive && (
             <div className="absolute -inset-2 rounded-full border-2 border-[#34d399]/60 bg-[#34d399]/10 pointer-events-none" />
@@ -463,8 +773,40 @@ export function BattleArena({
             <div className="absolute -inset-2 rounded-full border-2 border-dashed border-[#fb7185] pointer-events-none" />
           )}
 
+          {/* Low HP Danger Ring & Explicit Text Cue (<= 30% HP) */}
+          {isLowHp && (
+            <>
+              <div
+                className={`absolute -inset-2 rounded-full border border-[#fb7185]/70 bg-[#e11d48]/12 pointer-events-none ${
+                  battle.paused ? '' : 'animate-pulse'
+                }`}
+              />
+              <span className="absolute -top-3.5 right-0 z-20 px-1.5 py-0.5 rounded bg-[#3b0f1b]/95 border border-[#fb7185]/80 text-[9px] font-bold text-[#fecdd3] whitespace-nowrap pointer-events-none">
+                瀕死
+              </span>
+            </>
+          )}
+          {/* KO Fallen Label */}
+          {!unit.alive && (
+            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 px-2 py-0.5 rounded bg-[#11131a]/90 border border-[#64748b]/70 text-[10px] font-bold text-[#cbd5e1] whitespace-nowrap pointer-events-none">
+              倒地
+            </span>
+          )}
+
+          {/* Local Hit / Guard / Debris Reaction VFX */}
+          {hitReaction && (
+            <UnitHitReactionOverlay
+              reaction={hitReaction}
+              isBoss={false}
+              jobId={unit.jobId ?? 'warrior'}
+              facing={facing}
+            />
+          )}
+          {/* Anchored Heal / Poison / Burn / ATK Buff / DEF Debuff Pixel Overlays */}
+          <UnitStatusBurstOverlay bursts={unitStatusBursts[unit.id] ?? []} isBoss={false} />
+
           <div
-            key={`${unit.id}_${lungeTs}_${hitTs}`}
+            key={`${unit.id}_${lungeTs}_${hitTs}_${unit.alive ? 'up' : 'ko'}`}
             style={{
               filter: unit.alive
                 ? isMe
@@ -472,35 +814,64 @@ export function BattleArena({
                   : `drop-shadow(0 0 6px ${jobAccent}77)`
                 : undefined,
             }}
-            className={`relative z-10 transition-transform duration-150 group-hover:scale-105 ${
-              isHitting
-                ? 'animate-hit'
-                : isLunging
-                  ? getHeroActionMotionClass(unit.jobId, facing)
-                  : unit.alive && !battle.paused
-                    ? 'animate-breathe'
-                    : ''
+            className={`relative z-10 transition-transform duration-150 ${
+              unit.alive ? 'group-hover:scale-105' : ''
+            } ${
+              !unit.alive
+                ? facing === 'right'
+                  ? 'animate-hero-ko-right'
+                  : 'animate-hero-ko-left'
+                : isHitting && hitReaction
+                  ? getHeroHitMotionClass(unit.jobId, facing, hitReaction.kind)
+                  : isLunging
+                    ? getHeroActionMotionClass(unit.jobId, facing)
+                    : !battle.paused
+                      ? isLowHp
+                        ? facing === 'right'
+                          ? 'animate-hero-low-hp-right'
+                          : 'animate-hero-low-hp-left'
+                        : 'animate-breathe'
+                      : isLowHp
+                        ? 'translate-y-1'
+                        : ''
             }`}
           >
-            <HeroPixelSprite jobId={unit.jobId ?? 'warrior'} size={spriteSize} facing={facing} />
+            <HeroPixelSprite
+              jobId={unit.jobId ?? 'warrior'}
+              size={spriteSize}
+              facing={facing}
+              pose={
+                !unit.alive || (isHitting && hitReaction?.kind !== 'guard')
+                  ? 'hit'
+                  : isLunging
+                    ? 'attack'
+                    : 'normal'
+              }
+            />
           </div>
 
           {/* Ground Contact Shadow */}
           <div
             className={`-mt-2 h-3 rounded-full blur-[2px] ${
-              isMe ? 'w-16 bg-[#e0b354]/45' : 'w-14 bg-black/70'
+              !unit.alive
+                ? 'w-16 bg-black/45'
+                : isLowHp
+                  ? 'w-14 bg-[#e11d48]/45'
+                  : isMe
+                    ? 'w-16 bg-[#e0b354]/45'
+                    : 'w-14 bg-black/70'
             }`}
           />
         </div>
 
         {/* Sleek Floating JRPG Mini HUD under Hero's Feet */}
         <div
-          className={`mt-1 rounded-md px-2.5 py-1.5 backdrop-blur-md border ${
+          className={`mt-0.5 rounded-md px-2 py-1 backdrop-blur-md border ${
             battle.mode === 'pvp'
-              ? 'w-38 sm:w-44'
+              ? 'w-36 sm:w-42'
               : total >= 3
-                ? 'w-32 sm:w-36'
-                : 'w-36 sm:w-40'
+                ? 'w-30 sm:w-34'
+                : 'w-34 sm:w-38'
           } ${
             unit.isBroken
               ? 'bg-[#2a210c]/92 border-[#facc15] shadow-[0_0_12px_rgba(250,204,21,0.35)]'
@@ -565,29 +936,84 @@ export function BattleArena({
               {unit.hp}/{unit.maxHp}
               {unit.buffs.shieldHp > 0 ? `+${unit.buffs.shieldHp}` : ''}
             </span>
-            <span className={unit.energy >= 8 ? 'text-[#fde047] font-bold' : 'text-[#38bdf8]'}>
-              能量 {unit.energy}/{unit.maxEnergy}
+            <span
+              className={
+                unit.energy >= unit.maxEnergy
+                  ? 'text-[#fef08a] font-black drop-shadow-[0_0_6px_rgba(250,204,21,0.85)]'
+                  : unit.energy >= 8
+                    ? 'text-[#fde047] font-bold'
+                    : 'text-[#38bdf8]'
+              }
+            >
+              {unit.energy >= unit.maxEnergy ? '⚡MAX' : `能量 ${unit.energy}/${unit.maxEnergy}`}
             </span>
           </div>
 
           {(unit.buffs.invincibleMs > 0 ||
             unit.buffs.atkUpMs > 0 ||
+            unit.buffs.atkDownMs > 0 ||
+            unit.buffs.vulnMs > 0 ||
+            unit.isBroken ||
+            (unit.buffs.poisonMs ?? 0) > 0 ||
+            (unit.buffs.burnMs ?? 0) > 0 ||
             unit.buffs.hasteMs > 0 ||
             unit.buffs.guardMs > 0) && (
-            <div className="mt-0.5 flex flex-wrap gap-1 text-[9px] font-semibold">
+            <div className="mt-1 flex flex-wrap items-center gap-1 text-[9px] font-semibold">
               {unit.buffs.invincibleMs > 0 && (
                 <span className="text-[#fef08a] font-bold">
                   聖城無敵 {Math.ceil(unit.buffs.invincibleMs / 1000)}s
                 </span>
               )}
-              {unit.buffs.atkUpMs > 0 && <span className="text-[#fbbf24]">攻UP</span>}
-              {unit.buffs.hasteMs > 0 && <span className="text-[#38bdf8]">弱點+1能</span>}
+              {unit.buffs.atkUpMs > 0 && (
+                <StatusIconBadge
+                  assetKey="status_buff_atk"
+                  label="攻UP"
+                  seconds={Math.ceil(unit.buffs.atkUpMs / 1000)}
+                  toneClass="bg-[#38230c]/90 border-[#f59e0b]/70 text-[#fde68a]"
+                />
+              )}
+              {unit.buffs.atkDownMs > 0 && (
+                <span className="px-1 py-0.5 rounded bg-[#3b1520]/90 border border-[#fb7185]/65 text-[#fda4af]">
+                  降攻 {Math.ceil(unit.buffs.atkDownMs / 1000)}s
+                </span>
+              )}
+              {(unit.buffs.vulnMs > 0 || unit.isBroken) && (
+                <StatusIconBadge
+                  assetKey="status_debuff_def"
+                  label="破防"
+                  seconds={Math.ceil(
+                    (unit.isBroken ? unit.breakRemainingMs : unit.buffs.vulnMs) / 1000,
+                  )}
+                  toneClass="bg-[#27153a]/90 border-[#a855f7]/70 text-[#e9d5ff]"
+                />
+              )}
+              {(unit.buffs.poisonMs ?? 0) > 0 && (
+                <StatusIconBadge
+                  assetKey="status_poison"
+                  label="中毒"
+                  seconds={Math.ceil((unit.buffs.poisonMs ?? 0) / 1000)}
+                  toneClass="bg-[#1b2e0e]/90 border-[#84cc16]/75 text-[#d9f99d]"
+                />
+              )}
+              {(unit.buffs.burnMs ?? 0) > 0 && (
+                <StatusIconBadge
+                  assetKey="status_burn"
+                  label="灼燒"
+                  seconds={Math.ceil((unit.buffs.burnMs ?? 0) / 1000)}
+                  toneClass="bg-[#3a160c]/90 border-[#f97316]/75 text-[#fed7aa]"
+                />
+              )}
+              {unit.buffs.hasteMs > 0 && (
+                <span className="text-[#38bdf8]">
+                  {battle.mode === 'pvp' ? '長詞+1能' : '弱點+1能'}
+                </span>
+              )}
               {unit.buffs.guardMs > 0 && <span className="text-[#34d399]">減傷</span>}
             </div>
           )}
 
           {battle.mode === 'pvp' && (
-            <div className="mt-1.5 pt-1 border-t border-[#263047] space-y-1">
+            <div className="mt-1 pt-1 border-t border-[#263047]">
               <div className="flex items-center justify-between text-[10px] font-mono">
                 {unit.isBroken ? (
                   <span className="font-bold text-[#fef08a]">
@@ -600,7 +1026,6 @@ export function BattleArena({
                   <span className="text-[#fb7185] font-bold">鎖定中</span>
                 )}
               </div>
-              {renderWeaknesses(unit)}
             </div>
           )}
         </div>
@@ -675,45 +1100,88 @@ export function BattleArena({
     const scaling = getBossPartyScaling(battle.partySize || 1);
 
     return (
-      <div className="relative z-20 rounded-lg bg-[#0d111d]/82 backdrop-blur-md border border-[#3c4866]/80 px-4 py-2.5 space-y-2">
+      <div className="relative z-20 rounded-lg bg-[#0d111d]/84 backdrop-blur-md border border-[#3c4866]/80 px-3 py-1.5 sm:px-3.5 sm:py-2 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="font-display text-lg sm:text-xl font-black text-[#f3efe6]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-base sm:text-lg font-black text-[#f3efe6] leading-none">
               {boss.name}
             </h2>
             <span
-              className={`text-xs font-bold ${
+              className={`text-[11px] font-bold ${
                 battle.bossPhase === 2 ? 'text-[#fb7185]' : 'text-[#e0b354]'
               }`}
             >
               {battle.bossPhase === 2 ? '狂暴二階段' : '第一階段'}
             </span>
-            <span className="text-[11px] font-mono text-[#9ea8bf]">
+            <span className="text-[10px] font-mono text-[#9ea8bf] hidden sm:inline">
               · {scaling.tierLabel}（{scaling.partySize}人 / HP ×{scaling.hpMultiplier.toFixed(2)}）
             </span>
+            {boss.buffs.atkUpMs > 0 && (
+              <StatusIconBadge
+                assetKey="status_buff_atk"
+                label="攻UP"
+                seconds={Math.ceil(boss.buffs.atkUpMs / 1000)}
+                toneClass="bg-[#38230c]/90 border-[#f59e0b]/70 text-[#fde68a]"
+                size="md"
+              />
+            )}
+            {(boss.buffs.vulnMs > 0 || boss.isBroken) && (
+              <StatusIconBadge
+                assetKey="status_debuff_def"
+                label={boss.isBroken ? '破防' : '看破+20%'}
+                seconds={Math.ceil(
+                  (boss.isBroken ? boss.breakRemainingMs : boss.buffs.vulnMs) / 1000,
+                )}
+                toneClass="bg-[#27153a]/90 border-[#a855f7]/75 text-[#e9d5ff]"
+                size="md"
+              />
+            )}
+            {(boss.buffs.poisonMs ?? 0) > 0 && (
+              <StatusIconBadge
+                assetKey="status_poison"
+                label="中毒"
+                seconds={Math.ceil((boss.buffs.poisonMs ?? 0) / 1000)}
+                toneClass="bg-[#1b2e0e]/90 border-[#84cc16]/75 text-[#d9f99d]"
+                size="md"
+              />
+            )}
+            {(boss.buffs.burnMs ?? 0) > 0 && (
+              <StatusIconBadge
+                assetKey="status_burn"
+                label="灼燒"
+                seconds={Math.ceil((boss.buffs.burnMs ?? 0) / 1000)}
+                toneClass="bg-[#3a160c]/90 border-[#f97316]/75 text-[#fed7aa]"
+                size="md"
+              />
+            )}
+            {boss.buffs.atkDownMs > 0 && (
+              <span className="text-[10px] text-[#c084fc] font-mono font-bold">
+                降攻 {Math.ceil(boss.buffs.atkDownMs / 1000)}s
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-3 font-mono tabular-nums">
-            <span className="text-xs text-[#e2e8f0]">
+          <div className="flex items-center gap-2.5 font-mono tabular-nums">
+            <span className="text-[11px] text-[#e2e8f0]">
               HP {boss.hp.toLocaleString()} / {boss.maxHp.toLocaleString()} ({Math.ceil(hpPct)}%)
             </span>
             <div
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-bold ${
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-bold ${
                 boss.isBroken
                   ? 'bg-[#423210] border-[#facc15] text-[#fef08a]'
                   : 'bg-[#122436] border-[#38bdf8]/60 text-[#7dd3fc]'
               }`}
             >
-              <Shield className="w-3.5 h-3.5" />
-              <span>{boss.isBroken ? 'BREAK' : `${boss.shields}/${boss.maxShields}`}</span>
+              <Shield className="w-3 h-3" />
+              <span>{boss.isBroken ? 'BREAK 破防' : `護盾 ${boss.shields}/${boss.maxShields}`}</span>
             </div>
           </div>
         </div>
 
-        {/* HP Bar + ATB / BREAK Bar Side by Side */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-          <div className="md:col-span-7">
-            <div className="relative h-3 rounded-full bg-[#080b12] border border-[#323d56] overflow-hidden">
+        {/* Merged Row: HP Bar + Boss Weaknesses + ATB / BREAK Bar */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+          <div className="md:col-span-4">
+            <div className="relative h-2.5 rounded-full bg-[#080b12] border border-[#323d56] overflow-hidden">
               <div
                 className={`h-full transition-all duration-200 ${
                   battle.bossPhase === 2
@@ -729,11 +1197,19 @@ export function BattleArena({
             </div>
           </div>
 
-          <div className="md:col-span-5">
+          {/* Merged Boss Weaknesses Strip */}
+          <div className="md:col-span-4 flex flex-wrap items-center md:justify-center gap-1.5">
+            <span className="text-[10px] font-bold text-[#e0b354] tracking-wider shrink-0">
+              首領弱點
+            </span>
+            {renderWeaknesses(boss, 'sm')}
+          </div>
+
+          <div className="md:col-span-4">
             {boss.isBroken ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-bold text-[#fef08a] whitespace-nowrap inline-flex items-center gap-1">
-                  <Zap className="w-3.5 h-3.5 text-[#facc15]" />
+                  <Zap className="w-3 h-3 text-[#facc15]" />
                   BREAK 1.8× · {breakSec}s
                 </span>
                 <div className="flex-1 h-2 rounded-full bg-[#1a1407] border border-[#facc15]/50 overflow-hidden">
@@ -744,9 +1220,9 @@ export function BattleArena({
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-semibold text-[#fca5a5] whitespace-nowrap inline-flex items-center gap-1">
-                  <Flame className="w-3.5 h-3.5 text-[#fb7185]" />
+                  <Flame className="w-3 h-3 text-[#fb7185]" />
                   {boss.nextIntent?.name ?? '首領蓄力'}
                 </span>
                 <div className="flex-1 h-2 rounded-full bg-[#090c14] border border-[#3a2630] overflow-hidden">
@@ -759,7 +1235,7 @@ export function BattleArena({
                     style={{ width: `${atbPct}%` }}
                   />
                 </div>
-                <span className="text-[11px] font-mono tabular-nums text-[#cbd5e1] w-8 text-right">
+                <span className="text-[10px] font-mono tabular-nums text-[#cbd5e1] w-7 text-right">
                   {Math.round(atbPct)}%
                 </span>
               </div>
@@ -773,48 +1249,13 @@ export function BattleArena({
   const renderBossOnStage = (boss: Combatant) => {
     const floaters = floatersByTarget.get(boss.id) ?? [];
     const lungeTs = lungingIds[boss.id] ?? 0;
-    const hitTs = hittingIds[boss.id] ?? 0;
-    const isLunging = Date.now() - lungeTs < 520;
-    const isHitting = Date.now() - hitTs < 460;
+    const hitReaction = hitReactions[boss.id] ?? null;
+    const hitTs = hitReaction?.timestamp ?? 0;
+    const isLunging = lungeTs > 0;
+    const isHitting = Boolean(hitReaction);
 
     return (
       <div className="relative flex flex-col items-center justify-end select-none max-w-full">
-        {/* Prominent Overhead Boss Weaknesses & Shield Plaque directly above Boss head */}
-        <div
-          className={`relative z-20 mb-2 rounded-lg px-3 py-2 backdrop-blur-md border shadow-[0_6px_22px_rgba(0,0,0,0.8)] flex flex-col items-center gap-1.5 max-w-full ${
-            boss.isBroken
-              ? 'bg-[#2b200a]/92 border-[#facc15]'
-              : battle.bossPhase === 2
-                ? 'bg-[#1f0d16]/92 border-[#fb7185]/80'
-                : 'bg-[#0b101c]/92 border-[#e0b354]/70'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold">
-            <span
-              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono tabular-nums ${
-                boss.isBroken
-                  ? 'bg-[#facc15] text-[#11131a]'
-                  : 'bg-[#12273c] text-[#7dd3fc] border border-[#38bdf8]/50'
-              }`}
-            >
-              <Shield className="w-3 h-3" />
-              {boss.isBroken ? 'BREAK 破防中' : `護盾 ${boss.shields}/${boss.maxShields}`}
-            </span>
-            <span className="text-[#e0b354] tracking-wider">首領弱點</span>
-            {boss.buffs.vulnMs > 0 && (
-              <span className="text-[#fde047] font-mono">
-                看破+20% {Math.ceil(boss.buffs.vulnMs / 1000)}s
-              </span>
-            )}
-            {boss.buffs.atkDownMs > 0 && (
-              <span className="text-[#c084fc] font-mono">
-                降攻 {Math.ceil(boss.buffs.atkDownMs / 1000)}s
-              </span>
-            )}
-          </div>
-          {renderWeaknesses(boss, 'lg')}
-        </div>
-
         {/* Orbiting Golden Stun Stars when BROKEN */}
         {boss.isBroken && (
           <div className="mb-1 flex items-center gap-3">
@@ -843,11 +1284,19 @@ export function BattleArena({
                   className={`block animate-float-damage font-display font-black whitespace-nowrap drop-shadow-[0_3px_10px_rgba(0,0,0,0.95)] ${
                     ev.tone === 'break'
                       ? 'text-[#facc15] text-2xl'
-                      : ev.tone === 'weak'
-                        ? 'text-[#38bdf8] text-lg'
-                        : ev.tone === 'damage'
-                          ? 'text-[#fb7185] text-xl'
-                          : 'text-[#fde68a] text-base'
+                      : ev.tone === 'crit'
+                        ? 'text-[#fef08a] text-2xl drop-shadow-[0_0_12px_rgba(239,68,68,0.95)]'
+                        : ev.tone === 'weak'
+                          ? 'text-[#38bdf8] text-lg'
+                          : ev.tone === 'poison'
+                            ? 'text-[#a3e635] text-lg'
+                            : ev.tone === 'burn'
+                              ? 'text-[#fb923c] text-lg'
+                              : ev.tone === 'debuff'
+                                ? 'text-[#c084fc] text-base'
+                                : ev.tone === 'damage'
+                                  ? 'text-[#fb7185] text-xl'
+                                  : 'text-[#fde68a] text-base'
                   }`}
                 >
                   {ev.value}
@@ -863,21 +1312,48 @@ export function BattleArena({
             <div className="absolute -inset-3 rounded-full border-2 border-[#fb7185]/70 animate-ping pointer-events-none opacity-40" />
           )}
 
+          {/* Boss Local Hit / Heavy Weakness / BREAK Shield-Shatter Debris Overlay */}
+          {hitReaction && (
+            <UnitHitReactionOverlay
+              reaction={hitReaction}
+              isBoss={true}
+              monsterKey={boss.monsterKey ?? 'forest_treant'}
+              facing="left"
+            />
+          )}
+          {/* Anchored Boss Status / DoT / Debuff Pixel Overlays */}
+          <UnitStatusBurstOverlay bursts={unitStatusBursts[boss.id] ?? []} isBoss={true} />
+          {/* Persistent Cracked-Shield Ambient Cue when Boss is BROKEN */}
+          {boss.isBroken && <BossBreakAmbientOverlay paused={battle.paused} />}
+
           <div
-            key={`${boss.id}_${lungeTs}_${hitTs}`}
+            key={`${boss.id}_${lungeTs}_${hitTs}_${boss.isBroken ? 'brk' : 'ok'}`}
             className={`relative z-10 ${
-              isHitting
-                ? 'animate-hit'
+              isHitting && hitReaction
+                ? getBossHitMotionClass(boss.monsterKey, hitReaction.kind)
                 : isLunging
                   ? getBossActionMotionClass(boss.monsterKey)
                   : boss.isBroken
-                    ? 'opacity-80 translate-y-2'
+                    ? battle.paused
+                      ? 'translate-y-3 -rotate-5 opacity-85'
+                      : 'animate-boss-broken-stagger'
                     : !battle.paused
                       ? 'animate-boss-hover'
                       : ''
             }`}
           >
-            <MonsterPixelSprite monsterKey={boss.monsterKey ?? 'forest_treant'} size={212} />
+            <MonsterPixelSprite
+              monsterKey={boss.monsterKey ?? 'forest_treant'}
+              size={Math.max(106, Math.min(188, Math.round(stageHeight * 0.48)))}
+              facing="left"
+              pose={
+                boss.isBroken || (isHitting && hitReaction?.kind !== 'guard')
+                  ? 'hit'
+                  : isLunging
+                    ? 'attack'
+                    : 'normal'
+              }
+            />
           </div>
 
           {/* Dramatic Diorama Magic Circle Shadow under Boss */}
@@ -896,12 +1372,12 @@ export function BattleArena({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0d1018] text-[#f3efe6]">
-      {/* TOP BAR: Stage / 3:00 Countdown Timer / Pause + Compendium + Exit */}
-      <header className="sticky top-0 z-30 border-b border-[#e0b354]/20 bg-[#0d1018]/95 backdrop-blur-md">
-        <div className="max-w-[1380px] mx-auto px-4 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="font-display text-sm sm:text-base font-bold text-[#e0b354] whitespace-nowrap">
+    <div className="min-h-dvh md:h-dvh md:overflow-hidden flex flex-col bg-[#0d1018] text-[#f3efe6]">
+      {/* SLIM TOP BAR: Stage / 3:00 Countdown Timer / Pause + Exit */}
+      <header className="shrink-0 z-30 border-b border-[#e0b354]/20 bg-[#0d1018]/95 backdrop-blur-md">
+        <div className="max-w-[1380px] mx-auto px-3 sm:px-4 py-1.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="font-display text-sm font-bold text-[#e0b354] whitespace-nowrap">
               {battle.mode === 'pvp' ? '即時競技場' : `${stage.chapter} · ${stage.name}`}
             </span>
             <span aria-hidden="true" className="text-[#475569] hidden sm:inline">·</span>
@@ -917,17 +1393,17 @@ export function BattleArena({
           </div>
 
           {/* Center: Prominent 3:00 Live Countdown */}
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <div
-              className={`flex items-center gap-2 px-3.5 py-1 rounded-md border ${
+              className={`flex items-center gap-1.5 px-3 py-0.5 rounded-md border ${
                 battle.paused
                   ? 'bg-[#2a2212] border-[#e0b354]'
                   : 'bg-[#141927] border-[#3a4562]'
               }`}
             >
-              <Clock className={`w-4 h-4 ${battle.paused ? 'text-[#facc15]' : timerColor}`} />
+              <Clock className={`w-3.5 h-3.5 ${battle.paused ? 'text-[#facc15]' : timerColor}`} />
               <span
-                className={`font-mono tabular-nums text-lg font-black tracking-wider ${
+                className={`font-mono tabular-nums text-base font-black tracking-wider ${
                   battle.paused ? 'text-[#fef08a]' : timerColor
                 }`}
               >
@@ -950,7 +1426,7 @@ export function BattleArena({
                   sound.playCursor();
                   onTogglePause();
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   battle.paused
                     ? 'bg-[#e0b354] border-[#fef08a] text-[#11131a] hover:bg-[#f2ca70]'
                     : 'border-[#e0b354]/60 bg-[#1a2030] text-[#fef08a] hover:border-[#e0b354] hover:bg-[#232b40]'
@@ -973,16 +1449,8 @@ export function BattleArena({
 
             <button
               type="button"
-              onClick={onOpenCompendium}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#38435b] text-xs font-medium text-[#dbeafe] hover:border-[#e0b354] hover:text-white cursor-pointer whitespace-nowrap"
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">辭典查詢</span>
-            </button>
-            <button
-              type="button"
               onClick={onExit}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#38435b] text-xs font-medium text-[#cbd5e1] hover:border-[#fb7185] hover:text-[#fecdd3] cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#38435b] text-xs font-medium text-[#cbd5e1] hover:border-[#fb7185] hover:text-[#fecdd3] cursor-pointer whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               離開
@@ -993,7 +1461,7 @@ export function BattleArena({
 
       {/* Server Error Strip */}
       {serverError && (
-        <div className="bg-[#31161d] border-b border-[#fb7185]/40 px-4 py-2 text-xs text-[#fecdd3] flex items-center justify-between max-w-[1380px] mx-auto w-full">
+        <div className="shrink-0 bg-[#31161d] border-b border-[#fb7185]/40 px-4 py-1.5 text-xs text-[#fecdd3] flex items-center justify-between max-w-[1380px] mx-auto w-full">
           <span>{serverError}</span>
           {onClearServerError && (
             <button
@@ -1007,12 +1475,13 @@ export function BattleArena({
         </div>
       )}
 
-      {/* MAIN CONTENT */}
-      <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 py-3 flex flex-col gap-3">
-        {/* DYNAMIC HD-2D DIORAMA BATTLE STAGE (Target Element: section:nth-of-type(1)) */}
+      {/* ZERO-SCROLL SINGLE-VIEWPORT MAIN COCKPIT */}
+      <main className="flex-1 min-h-0 max-w-[1380px] w-full mx-auto px-3 py-1.5 flex flex-col gap-2">
+        {/* DYNAMIC HD-2D DIORAMA BATTLE STAGE (flexes cleanly to fill viewport above Zhuyin Pool) */}
         <section
+          ref={stageSectionRef}
           key={stageShakeKey > 0 ? `stage_shake_${stageShakeKey}` : 'stage_idle'}
-          className={`relative rounded-xl overflow-hidden border border-[#e0b354]/45 shadow-[0_18px_48px_rgba(0,0,0,0.65)] min-h-[370px] lg:min-h-[420px] flex flex-col justify-between p-4 sm:p-5 ${
+          className={`relative flex-1 min-h-[250px] rounded-xl overflow-hidden border border-[#e0b354]/45 shadow-[0_14px_38px_rgba(0,0,0,0.65)] flex flex-col justify-between p-2.5 sm:p-3 ${
             stageShakeKey > 0 ? 'animate-break-shake' : ''
           }`}
           style={{ background: STAGE_FALLBACK_GRADIENTS[battle.stageId] }}
@@ -1071,12 +1540,19 @@ export function BattleArena({
 
           {/* Top Boss Raid HUD Bar (Solo & Co-op) OR PvP Versus Scoreboard */}
           {singleBoss ? (
-            <div className="space-y-1.5">
+            <div className="relative z-20 shrink-0">
               {renderBossTopHud(singleBoss)}
-              <StageAtmosphereHud atmosphere={battle.atmosphere} />
+              <div className="hidden lg:block absolute top-full left-0 mt-1 pointer-events-none">
+                <StageAtmosphereHud atmosphere={battle.atmosphere} />
+              </div>
             </div>
           ) : battle.mode === 'pvp' ? (
-            renderPvpTopHud()
+            <div className="relative z-20 shrink-0">
+              {renderPvpTopHud()}
+              <div className="hidden lg:block absolute top-full left-0 mt-1 pointer-events-none">
+                <StageAtmosphereHud atmosphere={battle.atmosphere} />
+              </div>
+            </div>
           ) : null}
 
           {/* Dramatic Phase 2 Banner */}
@@ -1088,13 +1564,13 @@ export function BattleArena({
           )}
 
           {/* Open Diorama Clash Battlefield: Standing Pixel Heroes (Left) vs Giant Boss / Blue Team (Right) */}
-          <div className="relative z-10 flex-1 flex flex-col sm:flex-row items-center sm:items-end justify-between gap-6 sm:gap-3 pt-7 pb-2 px-1 sm:px-5">
+          <div className="relative z-10 flex-1 min-h-0 flex flex-row items-end justify-between gap-2 sm:gap-3 pt-2 pb-1 px-1 sm:px-4">
             {/* Left Formation: Party / Red Team */}
             <div
               className={`items-end justify-center ${
-                leftSide.length >= 3
-                  ? 'grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-5'
-                  : 'flex flex-row gap-3 sm:gap-5'
+                leftSide.length >= 3 && stageHeight >= 380
+                  ? 'grid grid-cols-2 gap-x-2 sm:gap-x-3.5 gap-y-2'
+                  : 'flex flex-row gap-1.5 sm:gap-3'
               }`}
             >
               {leftSide.map((unit, idx) => renderHeroOnStage(unit, idx, leftSide.length, 'right'))}
@@ -1102,7 +1578,7 @@ export function BattleArena({
 
             {/* Center Open Clash Airspace (where projectiles & beams fly across!) */}
             <div className="hidden lg:flex flex-col items-center justify-center self-center opacity-50 pointer-events-none">
-              <div className="w-20 h-px bg-gradient-to-r from-transparent via-[#e0b354]/45 to-transparent" />
+              <div className="w-16 h-px bg-gradient-to-r from-transparent via-[#e0b354]/45 to-transparent" />
             </div>
 
             {/* Right Formation: Giant Single Boss OR PvP Blue Team */}
@@ -1110,9 +1586,9 @@ export function BattleArena({
               {battle.mode === 'pvp' ? (
                 <div
                   className={`items-end justify-center ${
-                    rightSide.length >= 3
-                      ? 'grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-5'
-                      : 'flex flex-row gap-3 sm:gap-5'
+                    rightSide.length >= 3 && stageHeight >= 380
+                      ? 'grid grid-cols-2 gap-x-2 sm:gap-x-3.5 gap-y-2'
+                      : 'flex flex-row gap-1.5 sm:gap-3'
                   }`}
                 >
                   {rightSide.map((unit, idx) =>
@@ -1127,7 +1603,7 @@ export function BattleArena({
 
           {/* PAUSE OVERLAY INSIDE STAGE */}
           {battle.paused && battle.status === 'ongoing' && (
-            <div className="absolute inset-0 z-40 bg-[#090c14]/78 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="absolute inset-0 z-40 bg-[#090c14]/94 backdrop-blur-md flex items-center justify-center p-4">
               <div className="hd2d-panel hd2d-frame-gold rounded-xl px-7 py-6 text-center space-y-4 max-w-sm w-full">
                 <div className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-[#241d11] border border-[#e0b354] text-[#facc15]">
                   <Pause className="w-5 h-5" />
@@ -1164,13 +1640,26 @@ export function BattleArena({
                       重新開始本關
                     </button>
                   )}
+                  {battle.mode !== 'solo' && isHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sound.playCursor();
+                        onRestartOrLobby();
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-md border border-[#3e4862] text-[#e2e8f0] text-xs font-semibold hover:border-[#e0b354] hover:text-white cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      返回房間大廳
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onExit}
                     className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-md border border-[#3a2830] text-[#fda4af] text-xs font-semibold hover:border-[#fb7185] hover:bg-[#2a151b] cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    離開戰場
+                    {battle.mode === 'solo' ? '返回整備選單' : '離開房間回首頁'}
                   </button>
                 </div>
               </div>
@@ -1178,171 +1667,205 @@ export function BattleArena({
           )}
         </section>
 
-        {/* BOTTOM COMMAND DECK: Left = Continuous Typing Pool, Right = Clickable Job Skills + BP */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-          {/* Left 7 cols: Private Expanding Zhuyin Pool & Continuous Input */}
-          <div className="lg:col-span-7">
+        {/* BOTTOM COMMAND DECK: Left = Smart-Dimming Zhuyin Rune Pool, Right = Compact Energy + 3 Horizontal Job Skills */}
+        <section className="shrink-0 grid grid-cols-1 md:grid-cols-12 gap-2 items-stretch">
+          {/* Left 8 cols: Interactive Smart-Dimming Zhuyin Rune Pool */}
+          <div className="md:col-span-8">
             <ZhuyinPoolPanel
               pool={myPool}
               dictSettings={battle.dictSettings}
               usedWords={battle.usedWords}
-              targetWeaknesses={activeTarget?.weaknesses ?? []}
+              targetWeaknesses={battle.mode === 'pvp' ? [] : (activeTarget?.weaknesses ?? [])}
               disabled={battle.status !== 'ongoing' || battle.paused || !me || !me.alive}
-              redrawCooldownMs={me?.redrawCooldownMs ?? 0}
+              paused={battle.paused && battle.status === 'ongoing'}
               lastUnlocked={myLastUnlocked}
               wordFeedback={wordFeedback}
               submittingWord={submittingWord}
               onSubmitWord={(word) => onSubmitWord(word, activeTarget?.id)}
-              onRedrawPool={onRedrawPool}
               poolSkinId={poolSkinId}
             />
           </div>
 
-          {/* Right 5 cols: 0-10 Integer Energy Crystal Meter, Clickable Job Skills & Compact Log */}
-          <div className="lg:col-span-5 hd2d-panel rounded-lg p-3.5 sm:p-4 flex flex-col justify-between gap-3">
-            {/* My 0-10 Energy Meter & Skills */}
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#e0b354]/20">
-                <div>
-                  <div className="font-display text-sm font-bold text-[#e0b354] flex items-center gap-1.5">
-                    <Swords className="w-4 h-4" />
-                    <span>{myJob ? `${myJob.name}技能施放` : '職業技能'}</span>
-                  </div>
-                  {myJob && (
-                    <div className="text-[11px] text-[#34d399] mt-0.5">
-                      被動：{myJob.wordBonusSummary}
-                    </div>
+          {/* Right 4 cols: Plan A — Compact Energy Meter + 3 Full-Width Stacked Skill Rows */}
+          <div
+            className={`md:col-span-4 hd2d-panel rounded-lg px-2.5 py-2 sm:px-3 sm:py-2 flex flex-col justify-between gap-1.5 transition-all duration-300 ${
+              isMyEnergyFull && !battle.paused
+                ? 'border-[#facc15] animate-max-energy-panel'
+                : ''
+            }`}
+          >
+            {/* Compact Header + Passive + 10-Crystal Energy Bar */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-xs sm:text-sm font-bold text-[#e0b354] flex items-center gap-1.5 min-w-0">
+                  <Swords className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{myJob ? `${myJob.name}技能` : '職業技能'}</span>
+                </div>
+
+                <div
+                  className={`font-mono tabular-nums text-xs sm:text-sm font-black shrink-0 flex items-center gap-1 ${
+                    isMyEnergyFull
+                      ? 'text-[#fef08a] drop-shadow-[0_0_8px_rgba(250,204,21,0.9)]'
+                      : (me?.energy ?? 0) >= 8
+                        ? 'text-[#facc15]'
+                        : 'text-[#38bdf8]'
+                  }`}
+                  title={
+                    battle.mode === 'pvp'
+                      ? '2字+1 · 3字+2 · 成語/聖經+3'
+                      : '2字+1 · 3字+2 · 成語/聖經+3 · 弱點+1'
+                  }
+                >
+                  {isMyEnergyFull ? (
+                    <>
+                      <Zap className="w-3.5 h-3.5 text-[#facc15] animate-pulse" />
+                      <span>MAX {me?.energy}/{me?.maxEnergy}</span>
+                    </>
+                  ) : (
+                    <span>能量 {me?.energy ?? 0}/{me?.maxEnergy ?? 10}</span>
                   )}
                 </div>
+              </div>
 
-                {/* Integer Energy Readout */}
-                <div className="text-right font-mono tabular-nums">
+              {myJob && (() => {
+                const passiveText =
+                  battle.mode === 'pvp' && myJob.id === 'warrior'
+                    ? '輸入 3 字以上長詞／成語／聖經時，額外追加 1 層破盾！'
+                    : battle.mode === 'pvp' && myJob.id === 'thief'
+                      ? '輸入 3 字以上長詞／成語／聖經時，額外獲得 +1 能量！'
+                      : myJob.wordBonusSummary;
+                return (
                   <div
-                    className={`text-sm font-black ${
-                      (me?.energy ?? 0) >= 8 ? 'text-[#facc15]' : 'text-[#38bdf8]'
-                    }`}
+                    className="text-[10px] text-[#34d399] truncate leading-tight"
+                    title={passiveText}
                   >
-                    能量 {me?.energy ?? 0} / {me?.maxEnergy ?? 10}
+                    {isMyEnergyFull ? (
+                      <span className="text-[#fde047] font-bold">
+                        能量已滿！快施放技能避免溢出
+                      </span>
+                    ) : (
+                      <>被動：{passiveText}</>
+                    )}
                   </div>
-                  <div className="text-[10px] text-[#94a3b8]">
-                    2字+1 · 3字+2 · 成語/聖經+3 · 弱點+1
-                  </div>
+                );
+              })()}
+
+              {/* 10-Crystal Integer Energy Bar with Flowing Golden Shimmer at MAX 10/10 */}
+              <div className="relative overflow-hidden rounded-sm pt-0.5">
+                <div className="grid grid-cols-10 gap-1">
+                  {Array.from({ length: me?.maxEnergy ?? 10 }).map((_, idx) => {
+                    const filled = idx < (me?.energy ?? 0);
+                    const isHigh = (me?.energy ?? 0) >= 8;
+                    return (
+                      <div
+                        key={idx}
+                        className={`h-2 rounded-sm border transition-all duration-150 ${
+                          filled
+                            ? isMyEnergyFull
+                              ? 'bg-gradient-to-t from-[#f59e0b] via-[#fde047] to-[#fffbeb] border-[#fef9c3] shadow-[0_0_10px_rgba(250,204,21,0.85)]'
+                              : isHigh
+                                ? 'bg-gradient-to-t from-[#d97706] to-[#fef08a] border-[#fef08a] shadow-[0_0_8px_rgba(250,204,21,0.55)]'
+                                : 'bg-gradient-to-t from-[#0284c7] to-[#7dd3fc] border-[#bae6fd] shadow-[0_0_6px_rgba(56,189,248,0.45)]'
+                            : 'bg-[#0c101a] border-[#28334b]'
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
-              </div>
-
-              {/* 10-Crystal Integer Energy Bar */}
-              <div className="grid grid-cols-10 gap-1.5 py-0.5">
-                {Array.from({ length: me?.maxEnergy ?? 10 }).map((_, idx) => {
-                  const filled = idx < (me?.energy ?? 0);
-                  const isHigh = (me?.energy ?? 0) >= 8;
-                  return (
-                    <div
-                      key={idx}
-                      className={`h-3.5 rounded-sm border transition-all duration-150 ${
-                        filled
-                          ? isHigh
-                            ? 'bg-gradient-to-t from-[#d97706] to-[#fef08a] border-[#fef08a] shadow-[0_0_8px_rgba(250,204,21,0.55)]'
-                            : 'bg-gradient-to-t from-[#0284c7] to-[#7dd3fc] border-[#bae6fd] shadow-[0_0_6px_rgba(56,189,248,0.45)]'
-                          : 'bg-[#0c101a] border-[#28334b]'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-
-              {/* 3 Clickable Job Skill Buttons */}
-              <div className="space-y-2">
-                {(myJob?.skills ?? []).map((skill) => {
-                  const canCast =
-                    battle.status === 'ongoing' &&
-                    !battle.paused &&
-                    Boolean(me?.alive) &&
-                    (me?.energy ?? 0) >= skill.energyCost;
-                  const pct = Math.min(100, ((me?.energy ?? 0) / skill.energyCost) * 100);
-                  const isUlt = skill.energyCost >= 8;
-                  return (
-                    <button
-                      key={skill.id}
-                      type="button"
-                      disabled={!canCast}
-                      onClick={() => {
-                        if (!canCast) return;
-                        onCastSkill({
-                          skillId: skill.id,
-                          targetId: activeTarget?.id,
-                        });
-                      }}
-                      className={`relative w-full text-left rounded-md px-3.5 py-2.5 border overflow-hidden transition-all ${
-                        canCast
-                          ? isUlt
-                            ? 'bg-[#2a2112] border-[#facc15] hover:bg-[#382c16] shadow-[0_0_18px_rgba(250,204,21,0.28)] cursor-pointer'
-                            : 'bg-[#1e2639] border-[#e0b354] hover:bg-[#27314a] shadow-[0_0_14px_rgba(224,179,84,0.16)] cursor-pointer'
-                          : 'bg-[#121622] border-[#262f43] opacity-70 cursor-not-allowed'
-                      }`}
-                    >
-                      {!canCast && (
-                        <div
-                          className="absolute bottom-0 left-0 h-0.5 bg-[#38bdf8]/55 transition-all duration-200"
-                          style={{ width: `${pct}%` }}
-                        />
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`font-display text-sm font-bold ${
-                            canCast ? 'text-[#fef08a]' : 'text-[#94a3b8]'
-                          }`}
-                        >
-                          {skill.name}
-                        </span>
-                        <span
-                          className={`text-xs font-mono tabular-nums font-bold ${
-                            canCast
-                              ? isUlt
-                                ? 'text-[#facc15]'
-                                : 'text-[#38bdf8]'
-                              : 'text-[#64748b]'
-                          }`}
-                        >
-                          {skill.energyCost} 能量
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#aeb8cc] mt-0.5 leading-snug">
-                        {battle.mode === 'pvp' && skill.id === 'cleric_aegis'
-                          ? '為全隊回復 HP，並展開 5 秒無敵聖光護盾（競技平衡）。'
-                          : skill.description}
-                      </p>
-                    </button>
-                  );
-                })}
+                {isMyEnergyFull && !battle.paused && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/75 to-transparent animate-max-energy-shimmer"
+                  />
+                )}
               </div>
             </div>
 
-            {/* Compact Live Combat Log */}
-            <div className="pt-2 border-t border-[#283146] max-h-24 overflow-y-auto space-y-1 text-[11px]">
-              {battle.logs
-                .slice(-4)
-                .reverse()
-                .map((log) => (
-                  <div
-                    key={log.id}
-                    className={`truncate ${
-                      log.accent === 'crimson'
-                        ? 'text-[#fda4af]'
-                        : log.accent === 'gold'
-                          ? 'text-[#fde68a]'
-                          : log.accent === 'emerald'
-                            ? 'text-[#6ee7b7]'
-                            : log.accent === 'sky'
-                              ? 'text-[#7dd3fc]'
-                              : 'text-[#94a3b8]'
+            {/* 3 Full-Width Stacked Skill Rows (zero name truncation, matches left Zhuyin pool height) */}
+            <div className="flex flex-col gap-1.5 flex-1 justify-between">
+              {(myJob?.skills ?? []).map((skill) => {
+                const canCast =
+                  battle.status === 'ongoing' &&
+                  !battle.paused &&
+                  Boolean(me?.alive) &&
+                  (me?.energy ?? 0) >= skill.energyCost;
+                const pct = Math.min(100, ((me?.energy ?? 0) / skill.energyCost) * 100);
+                const isUlt = skill.energyCost >= 8;
+                const highlightUltMax = isUlt && canCast && isMyEnergyFull && !battle.paused;
+                const fullDesc =
+                  battle.mode === 'pvp'
+                    ? skill.id === 'cleric_aegis'
+                      ? '消耗 8 能量為全隊回復 HP，並展開 5 秒無敵聖光護盾（競技平衡）。'
+                      : skill.id === 'hunter_snare'
+                        ? '消耗 5 能量狙擊破盾 2 層，並奪取目標 2 點能量（競技平衡）！'
+                        : skill.id === 'thief_pilfer'
+                          ? '消耗 5 能量削盾 2 層、賦予 15 秒降攻與 12 秒劇毒，並奪取目標 1 點能量！'
+                          : skill.id === 'scholar_haste'
+                            ? '消耗 5 能量替全隊賦予 15 秒攻擊提升，期間長詞／成語／聖經額外 +1 能量。'
+                            : skill.id === 'scholar_analyze'
+                              ? '消耗 3 能量施放魔彈破盾 2 層，並賦予目標 12 秒破防（承受傷害 +20%）！'
+                              : skill.description
+                    : skill.description;
+                return (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    disabled={!canCast}
+                    title={`${skill.name}（消耗 ${skill.energyCost} 能量）：${fullDesc}`}
+                    onClick={() => {
+                      if (!canCast) return;
+                      onCastSkill({
+                        skillId: skill.id,
+                        targetId: activeTarget?.id,
+                      });
+                    }}
+                    className={`relative w-full text-left rounded-md px-2.5 py-1.5 border overflow-hidden flex flex-col justify-center gap-0.5 flex-1 transition-all ${
+                      canCast
+                        ? highlightUltMax
+                          ? 'bg-[#36280d] border-[#fef08a] ring-1 ring-[#facc15]/80 hover:bg-[#473512] animate-max-ult-pulse cursor-pointer'
+                          : isUlt
+                            ? 'bg-[#2a2112] border-[#facc15] hover:bg-[#382c16] shadow-[0_0_14px_rgba(250,204,21,0.32)] cursor-pointer'
+                            : 'bg-[#1e2639] border-[#e0b354] hover:bg-[#27314a] shadow-[0_0_10px_rgba(224,179,84,0.2)] cursor-pointer'
+                        : 'bg-[#121622] border-[#262f43] opacity-75 cursor-not-allowed'
                     }`}
                   >
-                    <span className="font-mono opacity-65 mr-1.5">
-                      {formatTimer(battle.durationMs - log.elapsedSec * 1000)}
-                    </span>
-                    {log.text}
-                  </div>
-                ))}
+                    {!canCast && (
+                      <div
+                        className="absolute bottom-0 left-0 h-0.5 bg-[#38bdf8]/65 transition-all duration-200"
+                        style={{ width: `${pct}%` }}
+                      />
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-display text-xs sm:text-[13px] font-bold leading-tight whitespace-nowrap ${
+                          canCast ? 'text-[#fef08a]' : 'text-[#cbd5e1]'
+                        }`}
+                      >
+                        {skill.name}
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono tabular-nums font-black whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                          canCast
+                            ? isUlt
+                              ? 'text-[#fef08a]'
+                              : 'text-[#38bdf8]'
+                            : 'text-[#64748b]'
+                        }`}
+                      >
+                        {highlightUltMax && (
+                          <span className="px-1 py-0.2 rounded bg-[#facc15] text-[#11131a] text-[9px] font-black leading-tight">
+                            立即施放
+                          </span>
+                        )}
+                        <span>{canCast ? `⚡ ${skill.energyCost}能` : `${skill.energyCost}能`}</span>
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#9fb0cc] leading-tight truncate">
+                      {fullDesc}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -1353,7 +1876,7 @@ export function BattleArena({
         <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div
             className={`hd2d-panel hd2d-frame-gold rounded-xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 ${
-              mvpSummary ? 'max-w-3xl' : 'max-w-xl'
+              mvpSummary ? 'max-w-4xl' : 'max-w-xl'
             }`}
           >
             <div className="text-center space-y-1.5">
@@ -1489,25 +2012,63 @@ export function BattleArena({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              {isHost && (
-                <button
-                  type="button"
-                  onClick={onRestartOrLobby}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#e0b354] text-[#11131a] font-bold text-sm hover:bg-[#f2ca70] cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  {battle.mode === 'solo' ? '再戰一場' : '返回房間大廳'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onExit}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md border border-[#3e4862] text-[#e2e8f0] font-semibold text-sm hover:border-[#e0b354] hover:text-white cursor-pointer"
-              >
-                返回整備選單
-              </button>
-            </div>
+            {(() => {
+              const nextStage =
+                battle.mode !== 'pvp' && battle.status === 'victory'
+                  ? getNextStage(battle.stageId)
+                  : null;
+              const canAdvance = Boolean(nextStage && onNextStage);
+
+              return (
+                <div className="space-y-2.5 pt-1">
+                  {battle.mode !== 'solo' && !isHost && (
+                    <div className="text-center text-xs text-[#fde68a]">
+                      {canAdvance && nextStage
+                        ? `等待房主前往下一關「${nextStage.name}（${nextStage.boss.name}）」或返回房間大廳…`
+                        : '等待房主返回房間大廳重新整備，或點擊下方離開房間…'}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    {isHost && canAdvance && nextStage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playCursor();
+                          onNextStage?.();
+                        }}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-gradient-to-r from-[#eab308] to-[#facc15] text-[#11131a] font-black text-sm hover:from-[#facc15] hover:to-[#fef08a] shadow-[0_0_20px_rgba(250,204,21,0.35)] cursor-pointer transition-all"
+                      >
+                        <span>
+                          前往下一關：{nextStage.name}（{nextStage.boss.name}）
+                        </span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    )}
+                    {isHost && (
+                      <button
+                        type="button"
+                        onClick={onRestartOrLobby}
+                        className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-md font-bold text-sm cursor-pointer transition-colors ${
+                          canAdvance
+                            ? 'border border-[#e0b354]/60 bg-[#1a1712] text-[#fde68a] hover:bg-[#262016]'
+                            : 'bg-[#e0b354] text-[#11131a] hover:bg-[#f2ca70]'
+                        }`}
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        {battle.mode === 'solo' ? '再戰本關' : '返回房間大廳'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onExit}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md border border-[#3e4862] text-[#e2e8f0] font-semibold text-sm hover:border-[#e0b354] hover:text-white cursor-pointer"
+                    >
+                      {battle.mode === 'solo' ? '返回整備選單' : '離開房間回首頁'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

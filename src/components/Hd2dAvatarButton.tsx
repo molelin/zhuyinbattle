@@ -76,13 +76,17 @@ export function Hd2dAvatarButton({
             }
           : undefined
       }
-      className={`group hd2d-avatar-surface cursor-pointer ${className}`}
+      className={`group hd2d-avatar-surface ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'} ${className}`}
     >
       {/* Backlit HD-2D Atmospheric Pixel Bloom Glow */}
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
-          active ? 'opacity-100 animate-hd2d-halo' : 'opacity-0 group-hover:opacity-80'
+          active
+            ? 'opacity-100 animate-hd2d-halo'
+            : disabled
+            ? 'opacity-0'
+            : 'opacity-0 group-hover:opacity-80'
         }`}
         style={{
           background: `radial-gradient(circle at 38% 42%, ${accentHex}36 0%, ${accentHex}10 46%, transparent 74%)`,
@@ -93,28 +97,28 @@ export function Hd2dAvatarButton({
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute top-1.5 left-1.5 w-1.5 h-1.5 transition-opacity duration-200 ${
-          active ? 'opacity-100' : 'opacity-0 group-hover:opacity-90'
+          active ? 'opacity-100' : disabled ? 'opacity-0' : 'opacity-0 group-hover:opacity-90'
         }`}
         style={{ backgroundColor: accentHex, boxShadow: `0 0 8px ${accentHex}` }}
       />
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute top-1.5 right-1.5 w-1.5 h-1.5 transition-opacity duration-200 ${
-          active ? 'opacity-100' : 'opacity-0 group-hover:opacity-90'
+          active ? 'opacity-100' : disabled ? 'opacity-0' : 'opacity-0 group-hover:opacity-90'
         }`}
         style={{ backgroundColor: accentHex, boxShadow: `0 0 8px ${accentHex}` }}
       />
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute bottom-1.5 left-1.5 w-1.5 h-1.5 transition-opacity duration-200 ${
-          active ? 'opacity-70' : 'opacity-0 group-hover:opacity-65'
+          active ? 'opacity-70' : disabled ? 'opacity-0' : 'opacity-0 group-hover:opacity-65'
         }`}
         style={{ backgroundColor: accentHex }}
       />
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute bottom-1.5 right-1.5 w-1.5 h-1.5 transition-opacity duration-200 ${
-          active ? 'opacity-70' : 'opacity-0 group-hover:opacity-65'
+          active ? 'opacity-70' : disabled ? 'opacity-0' : 'opacity-0 group-hover:opacity-65'
         }`}
         style={{ backgroundColor: accentHex }}
       />

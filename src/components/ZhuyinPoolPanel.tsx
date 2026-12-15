@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  Delete,
+  Keyboard,
   Loader2,
-  RefreshCw,
+  Lock,
+  RotateCcw,
   Send,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import {
   ALL_ZHUYIN_SYMBOLS,
@@ -15,6 +19,18 @@ import {
   ZHUYIN_MEDIALS,
 } from '../shared/dictionary.ts';
 import { getPoolSkinTheme, type PoolSkinId } from '../shared/achievements.ts';
+import {
+  EMPTY_SYLLABLE_DRAFT,
+  ZHUYIN_TONES,
+  applyZhuyinTileToDraft,
+  backspaceDraft,
+  computeZhuyinKeyboardLighting,
+  draftToBase,
+  formatTonedSyllableDisplay,
+  getSingleCharCandidates,
+  type SyllableDraft,
+  type ZhuyinTone,
+} from '../shared/zhuyinPhonetics.ts';
 import type {
   DictionarySettings,
   Weakness,
@@ -24,53 +40,36 @@ import type {
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
 
+interface ZhuyinWordCandidate {
+  word: string;
+  used: boolean;
+  isBible?: boolean;
+  isIdiom?: boolean;
+  hitsWeakness?: boolean;
+}
+
+interface ZhuyinCandidateResponse {
+  words: ZhuyinWordCandidate[];
+  chars: string[];
+  activeCharSyllable: string | null;
+}
+
 interface ZhuyinPoolPanelProps {
   pool: ZhuyinTile[];
   dictSettings: DictionarySettings;
   usedWords: string[];
   targetWeaknesses: Weakness[];
   disabled: boolean;
-  redrawCooldownMs: number;
+  paused?: boolean;
   lastUnlocked: { symbol: string; timestamp: number } | null;
   wordFeedback: WordSubmitFeedback | null;
   submittingWord: boolean;
   onSubmitWord: (word: string) => void;
-  onRedrawPool: () => void;
   poolSkinId?: PoolSkinId;
-}
-
-interface StrikeBurst {
-  id: number;
-  tone: 'normal' | 'weak' | 'break' | 'error';
-  word: string;
-  label: string;
-}
-
-interface KeystrokeSpark {
-  id: number;
-  tone: 'emerald' | 'gold' | 'crimson';
 }
 
 const TOTAL_ZHUYIN_COUNT =
   ZHUYIN_INITIALS.length + ZHUYIN_MEDIALS.length + ZHUYIN_FINALS.length; // 37
-
-const KEYSTROKE_SPARK_VECTORS: ReadonlyArray<{ x: string; y: string; size: number }> = [
-  { x: '-16px', y: '-18px', size: 4 },
-  { x: '16px', y: '-16px', size: 4 },
-  { x: '-12px', y: '14px', size: 3 },
-  { x: '14px', y: '12px', size: 3 },
-];
-
-const STRIKE_SPARK_VECTORS: ReadonlyArray<{ x: string; y: string; size: number; delay: number }> = [
-  { x: '-84px', y: '-26px', size: 5, delay: 0 },
-  { x: '-52px', y: '-32px', size: 4, delay: 25 },
-  { x: '-20px', y: '-34px', size: 5, delay: 40 },
-  { x: '24px', y: '-32px', size: 4, delay: 30 },
-  { x: '58px', y: '-26px', size: 5, delay: 15 },
-  { x: '88px', y: '-18px', size: 4, delay: 45 },
-  { x: '-62px', y: '24px', size: 4, delay: 35 },
-  { x: '66px', y: '22px', size: 4, delay: 20 },
-];
 
 export function ZhuyinPoolPanel({
   pool,
@@ -78,28 +77,42 @@ export function ZhuyinPoolPanel({
   usedWords,
   targetWeaknesses,
   disabled,
-  redrawCooldownMs,
+  paused = false,
   lastUnlocked,
   wordFeedback,
   submittingWord,
   onSubmitWord,
-  onRedrawPool,
   poolSkinId = 'classic_filigree',
 }: ZhuyinPoolPanelProps) {
   const skin = useMemo(() => getPoolSkinTheme(poolSkinId), [poolSkinId]);
+
+  // Default to interactive clickable Zhuyin rune keyboard ('pool'); desktop users can toggle to 'keyboard'
+  const [inputMode, setInputMode] = useState<'pool' | 'keyboard'>('pool');
+
+  // --- Interactive Zhuyin Rune Pool Mode State (方式 B: Hybrid Single-Char + Multi-Syllable Word Candidates) ---
+  const [committedChars, setCommittedChars] = useState('');
+  const [pendingSyllables, setPendingSyllables] = useState<string[]>([]);
+  const [draft, setDraft] = useState<SyllableDraft>(EMPTY_SYLLABLE_DRAFT);
+  const [wordCandidates, setWordCandidates] = useState<ZhuyinWordCandidate[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+
+  // --- Optional Physical Keyboard Mode State ---
   const [inputText, setInputText] = useState('');
   const [isComposing, setIsComposing] = useState(false);
   const [composingText, setComposingText] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verification, setVerification] = useState<WordVerificationResult | null>(null);
-  const [keystrokeSpark, setKeystrokeSpark] = useState<KeystrokeSpark | null>(null);
-  const [strikeBurst, setStrikeBurst] = useState<StrikeBurst | null>(null);
+  const [localKeyboardError, setLocalKeyboardError] = useState<{
+    word: string;
+    message: string;
+    missingSymbols: string[];
+    timestamp: number;
+  } | null>(null);
+  const [errorShakeKey, setErrorShakeKey] = useState(0);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestSeqRef = useRef(0);
-  const prevTrailLenRef = useRef(0);
-  const lastFeedbackIdRef = useRef<string | null>(null);
-  const effectSeqRef = useRef(1);
+  const candSeqRef = useRef(0);
 
   const initials = useMemo(() => pool.filter((t) => t.kind === 'initial'), [pool]);
   const medials = useMemo(() => pool.filter((t) => t.kind === 'medial'), [pool]);
@@ -110,7 +123,7 @@ export function ZhuyinPoolPanel({
     () => pool.filter((t) => t.kind !== 'wildcard').map((t) => t.symbol),
     [pool],
   );
-  const poolSymbolSet = useMemo(() => new Set(poolSymbols), [poolSymbols]);
+  const unlockedPoolSet = useMemo(() => new Set(poolSymbols), [poolSymbols]);
   const poolKey = poolSymbols.join(',');
   const usedKey = usedWords.join(',');
   const wildcardCount = useMemo(
@@ -118,7 +131,93 @@ export function ZhuyinPoolPanel({
     [pool],
   );
 
-  // Deduplicated live input text (most browsers include composingText inside inputText)
+  // Weakness Zhuyin initial symbols on the current target (for subtle visual indicator on tiles & candidates)
+  const bossWeaknessSymbols = useMemo(
+    () =>
+      targetWeaknesses
+        .filter((w) => w.kind === 'initial' && Boolean(w.value))
+        .map((w) => w.value),
+    [targetWeaknesses],
+  );
+  const bossWeaknessSet = useMemo(() => new Set(bossWeaknessSymbols), [bossWeaknessSymbols]);
+  const weaknessKey = bossWeaknessSymbols.join(',');
+
+  // Compute real-time smart-dimming lighting for Zhuyin tiles and 5 tone buttons
+  const lighting = useMemo(
+    () => computeZhuyinKeyboardLighting(draft, unlockedPoolSet, wildcardCount),
+    [draft, unlockedPoolSet, wildcardCount],
+  );
+
+  const hasDraft = Boolean(draft.initial || draft.medial || draft.final);
+  const hasPoolBuffer = Boolean(committedChars || pendingSyllables.length > 0 || hasDraft);
+
+  // Instant 0ms single-character candidates for the first pending syllable (for char-by-char picking)
+  const singleCharCandidates = useMemo(() => {
+    if (pendingSyllables.length === 0) return [];
+    return getSingleCharCandidates(pendingSyllables[0], 20);
+  }, [pendingSyllables]);
+
+  // Fetch multi-syllable homophone full-word candidates (e.g. ㄕ + ㄕㄥ -> 師生, 失聲)
+  const pendingKey = pendingSyllables.join(' ');
+  useEffect(() => {
+    if (inputMode !== 'pool' || pendingSyllables.length < 2 || paused || disabled) {
+      setWordCandidates([]);
+      setLoadingCandidates(false);
+      return;
+    }
+
+    const seq = ++candSeqRef.current;
+    setLoadingCandidates(true);
+
+    const controller = new AbortController();
+    fetch('/api/zhuyin-candidates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        syllables: pendingSyllables,
+        usedWords,
+        bossWeaknessSymbols,
+      }),
+    })
+      .then((r) => r.json() as Promise<ZhuyinCandidateResponse>)
+      .then((data) => {
+        if (seq !== candSeqRef.current) return;
+        setWordCandidates(Array.isArray(data.words) ? data.words : []);
+      })
+      .catch(() => {
+        if (seq !== candSeqRef.current) return;
+        setWordCandidates([]);
+      })
+      .finally(() => {
+        if (seq === candSeqRef.current) {
+          setLoadingCandidates(false);
+        }
+      });
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inputMode, pendingKey, usedKey, weaknessKey, paused, disabled]);
+
+  // Clear pending state on pause to prevent pause-cheating
+  useEffect(() => {
+    if (paused) {
+      inputRef.current?.blur();
+      setIsComposing(false);
+      setComposingText('');
+      setVerification(null);
+      setVerifying(false);
+      requestSeqRef.current += 1;
+      candSeqRef.current += 1;
+    } else if (!disabled && inputMode === 'keyboard') {
+      const t = setTimeout(() => {
+        inputRef.current?.focus();
+      }, 20);
+      return () => clearTimeout(t);
+    }
+  }, [paused, disabled, inputMode]);
+
+  // --- Physical Keyboard Mode Live Verification ---
   const effectiveInputText = useMemo(() => {
     if (composingText && !inputText.includes(composingText)) {
       return `${inputText}${composingText}`;
@@ -126,7 +225,6 @@ export function ZhuyinPoolPanel({
     return inputText || composingText;
   }, [inputText, composingText]);
 
-  // Extract raw Zhuyin symbols currently being typed via IME composition or direct input
   const liveZhuyinSymbols = useMemo(() => {
     const list: string[] = [];
     for (const ch of effectiveInputText) {
@@ -137,92 +235,15 @@ export function ZhuyinPoolPanel({
     return list;
   }, [effectiveInputText]);
 
-  // Committed Chinese characters (strip in-progress Zhuyin/tone marks so earlier characters still verify live)
   const committedChineseText = useMemo(
     () => effectiveInputText.replace(/[ㄅ-ㄦˊˇˋ˙\s]/g, '').trim(),
     [effectiveInputText],
   );
 
-  const committedChars = useMemo(
-    () => Array.from(committedChineseText),
-    [committedChineseText],
-  );
-
-  // Highlight recently unlocked symbol for 3.5 seconds
-  const isRecentlyUnlocked = (sym: string) => {
-    if (!lastUnlocked || lastUnlocked.symbol !== sym) return false;
-    return Date.now() - lastUnlocked.timestamp < 3600;
-  };
-
-  // Trigger snappy micro-strike spark + soft pentatonic chime whenever a new Zhuyin/character enters the trail
-  const totalTrailTokens = committedChars.length + liveZhuyinSymbols.length;
   useEffect(() => {
-    const prev = prevTrailLenRef.current;
-    prevTrailLenRef.current = totalTrailTokens;
-
-    if (totalTrailTokens <= prev || totalTrailTokens === 0) return;
-
-    const latestZhuyin = liveZhuyinSymbols[liveZhuyinSymbols.length - 1];
-    let tone: KeystrokeSpark['tone'] = 'gold';
-    if (latestZhuyin) {
-      tone = poolSymbolSet.has(latestZhuyin) ? 'emerald' : 'crimson';
-    }
-
-    const id = ++effectSeqRef.current;
-    setKeystrokeSpark({ id, tone });
-
-    if (tone === 'crimson') {
-      sound.playTileUndo();
-    } else {
-      sound.playTileSelect(totalTrailTokens - 1);
-    }
-
-    const timer = setTimeout(() => {
-      setKeystrokeSpark((cur) => (cur?.id === id ? null : cur));
-    }, 360);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [totalTrailTokens]);
-
-  // Trigger dramatic strike light burst whenever a submitted word returns feedback
-  useEffect(() => {
-    if (!wordFeedback || wordFeedback.id === lastFeedbackIdRef.current) return;
-    lastFeedbackIdRef.current = wordFeedback.id;
-
-    const id = ++effectSeqRef.current;
-    let tone: StrikeBurst['tone'] = 'normal';
-    let label = '符文打擊!';
-
-    if (!wordFeedback.ok) {
-      tone = 'error';
-      label = '符文失準';
-    } else if (wordFeedback.triggeredBreak) {
-      tone = 'break';
-      label = 'BREAK 破防貫穿!';
-    } else if (wordFeedback.hitWeakness) {
-      tone = 'weak';
-      label = `弱點破盾 -${wordFeedback.shieldsBroken}!`;
-    } else if (typeof wordFeedback.damage === 'number' && wordFeedback.damage > 0) {
-      label = `詠唱命中 -${wordFeedback.damage}`;
-    }
-
-    setStrikeBurst({
-      id,
-      tone,
-      word: wordFeedback.word,
-      label,
-    });
-
-    const timer = setTimeout(() => {
-      setStrikeBurst((cur) => (cur?.id === id ? null : cur));
-    }, 640);
-    return () => clearTimeout(timer);
-  }, [wordFeedback]);
-
-  // Debounced live preview verification against MOE Dictionary & Union Bible
-  useEffect(() => {
+    if (inputMode !== 'keyboard') return;
     const trimmed = committedChineseText;
-    if (!trimmed || disabled) {
+    if (!trimmed || disabled || paused) {
       setVerification(null);
       setVerifying(false);
       return;
@@ -259,191 +280,304 @@ export function ZhuyinPoolPanel({
 
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [committedChineseText, poolKey, usedKey, wildcardCount, disabled]);
+  }, [inputMode, committedChineseText, poolKey, usedKey, wildcardCount, disabled, paused]);
 
-  const highlightedSymbols = useMemo(() => {
+  // Trigger subtle visual shake whenever a fresh failed wordFeedback arrives from server/solo verifier
+  const lastErrFeedbackIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (wordFeedback && !wordFeedback.ok && wordFeedback.id !== lastErrFeedbackIdRef.current) {
+      lastErrFeedbackIdRef.current = wordFeedback.id;
+      setErrorShakeKey((k) => k + 1);
+    }
+  }, [wordFeedback]);
+
+  const keyboardHighlightedSymbols = useMemo(() => {
     const set = new Set<string>();
-    // 1. Instant zero-latency highlight for Zhuyin symbols currently being typed!
     for (const s of liveZhuyinSymbols) set.add(s);
-    // 2. Highlight Zhuyin symbols belonging to committed Chinese characters!
     if (verification?.usedSymbols) {
       for (const s of verification.usedSymbols) set.add(s);
     }
     return set;
   }, [liveZhuyinSymbols, verification]);
 
-  // Check if preview word matches a target weakness
-  const previewHitsWeakness = useMemo(() => {
-    if (!verification || !verification.valid) return false;
-    return targetWeaknesses.some((w) => {
-      if (w.kind === 'category') {
-        if (w.value === 'bible') return verification.isBible;
-        if (w.value === 'idiom') return verification.isIdiom;
-        return verification.category === w.value;
+  const verificationMissingSymbols = useMemo(() => {
+    if (!verification || verification.valid) return [];
+    const seen = new Set<string>();
+    for (const cc of verification.charChecks ?? []) {
+      for (const m of cc.missing ?? []) {
+        seen.add(m);
       }
-      if (w.kind === 'length') {
-        return verification.word.length >= Number(w.value);
-      }
-      if (w.kind === 'initial') {
-        return verification.usedSymbols.includes(w.value);
-      }
-      return false;
-    });
-  }, [verification, targetWeaknesses]);
+    }
+    return Array.from(seen);
+  }, [verification]);
 
-  const handleSubmit = (e?: React.FormEvent) => {
+  const verificationHitsWeakness = useMemo(() => {
+    if (!verification || !verification.valid || bossWeaknessSet.size === 0) return false;
+    return verification.usedSymbols.some((s) => bossWeaknessSet.has(s));
+  }, [verification, bossWeaknessSet]);
+
+  const isRecentlyUnlocked = (sym: string) => {
+    if (!lastUnlocked || lastUnlocked.symbol !== sym) return false;
+    return Date.now() - lastUnlocked.timestamp < 3600;
+  };
+
+  // --- Pool Mode Actions ---
+  const clearPoolComposer = useCallback(() => {
+    setCommittedChars('');
+    setPendingSyllables([]);
+    setDraft(EMPTY_SYLLABLE_DRAFT);
+    setWordCandidates([]);
+  }, []);
+
+  const submitComposedWord = useCallback(
+    (wordToSend: string) => {
+      const clean = wordToSend.trim();
+      if (!clean || disabled || submittingWord) return;
+      onSubmitWord(clean);
+      clearPoolComposer();
+    },
+    [disabled, submittingWord, onSubmitWord, clearPoolComposer],
+  );
+
+  const handleTileClick = (symbol: string) => {
+    if (disabled || paused || submittingWord) return;
+    if (inputMode !== 'pool') return;
+    if (!lighting.litSymbols.has(symbol)) {
+      sound.playError();
+      return;
+    }
+    sound.playCursor();
+    setDraft((prev) => applyZhuyinTileToDraft(prev, symbol));
+  };
+
+  const handleToneClick = (tone: ZhuyinTone) => {
+    if (disabled || paused || submittingWord) return;
+    if (!lighting.litTones.has(tone)) {
+      sound.playError();
+      return;
+    }
+    const base = draftToBase(draft);
+    if (!base) return;
+    const toned = `${base}${tone}`;
+    sound.playCursor();
+    setPendingSyllables((prev) => [...prev.slice(-4), toned]);
+    setDraft(EMPTY_SYLLABLE_DRAFT);
+  };
+
+  const handlePickSingleChar = (ch: string) => {
+    if (disabled || paused || submittingWord) return;
+    sound.playConfirm();
+    setCommittedChars((prev) => `${prev}${ch}`);
+    setPendingSyllables((prev) => prev.slice(1));
+  };
+
+  const handlePickFullWord = (cand: ZhuyinWordCandidate) => {
+    if (disabled || paused || submittingWord) return;
+    if (cand.used) {
+      sound.playError();
+      return;
+    }
+    sound.playConfirm();
+    submitComposedWord(`${committedChars}${cand.word}`);
+  };
+
+  const handlePoolBackspace = useCallback(() => {
+    if (disabled || paused || submittingWord) return;
+    if (draft.initial || draft.medial || draft.final) {
+      setDraft((prev) => backspaceDraft(prev));
+      sound.playCursor();
+    } else if (pendingSyllables.length > 0) {
+      setPendingSyllables((prev) => prev.slice(0, -1));
+      sound.playCursor();
+    } else if (committedChars.length > 0) {
+      setCommittedChars((prev) => Array.from(prev).slice(0, -1).join(''));
+      sound.playCursor();
+    }
+  }, [disabled, paused, submittingWord, draft, pendingSyllables.length, committedChars.length]);
+
+  const primaryAutoCandidate = useMemo(
+    () => wordCandidates.find((w) => !w.used) ?? wordCandidates[0] ?? null,
+    [wordCandidates],
+  );
+
+  const canSubmitPoolWord = useMemo(() => {
+    if (disabled || submittingWord) return false;
+    if (Array.from(committedChars).length >= 2 && pendingSyllables.length === 0 && !hasDraft) {
+      return true;
+    }
+    if (primaryAutoCandidate && !primaryAutoCandidate.used && !hasDraft) {
+      const totalLen = Array.from(committedChars).length + Array.from(primaryAutoCandidate.word).length;
+      return totalLen >= 2;
+    }
+    return false;
+  }, [disabled, submittingWord, committedChars, pendingSyllables.length, hasDraft, primaryAutoCandidate]);
+
+  const handlePoolSubmitClick = useCallback(() => {
+    if (!canSubmitPoolWord) return;
+    if (Array.from(committedChars).length >= 2 && pendingSyllables.length === 0) {
+      submitComposedWord(committedChars);
+      return;
+    }
+    if (primaryAutoCandidate && !primaryAutoCandidate.used) {
+      submitComposedWord(`${committedChars}${primaryAutoCandidate.word}`);
+    }
+  }, [canSubmitPoolWord, committedChars, pendingSyllables.length, primaryAutoCandidate, submitComposedWord]);
+
+  // Allow Backspace & Enter on desktop even when using clickable Zhuyin rune pool mode
+  useEffect(() => {
+    if (inputMode !== 'pool' || paused || disabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.key === 'Backspace' && hasPoolBuffer) {
+        e.preventDefault();
+        handlePoolBackspace();
+      } else if (e.key === 'Enter' && canSubmitPoolWord) {
+        e.preventDefault();
+        handlePoolSubmitClick();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inputMode, paused, disabled, hasPoolBuffer, canSubmitPoolWord, handlePoolBackspace, handlePoolSubmitClick]);
+
+  // --- Keyboard Mode Submit ---
+  const handleKeyboardSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (disabled || submittingWord || isComposing) return;
     const trimmed = inputText.trim();
     if (!trimmed) return;
 
-    // If preview already confirmed invalid, play error sound & crimson recoil pulse
-    if (verification && verification.word === trimmed && !verification.valid) {
+    const cleanChinese = trimmed.replace(/[ㄅ-ㄦˊˇˋ˙\s]/g, '');
+    if (Array.from(cleanChinese).length < 2) {
       sound.playError();
-      const id = ++effectSeqRef.current;
-      setStrikeBurst({
-        id,
-        tone: 'error',
+      setLocalKeyboardError({
         word: trimmed,
-        label: verification.errors[0] || '詞語不符',
+        message: '請輸入至少 2 個繁體中文字組成的詞彙！',
+        missingSymbols: [],
+        timestamp: Date.now(),
       });
-      setTimeout(() => {
-        setStrikeBurst((cur) => (cur?.id === id ? null : cur));
-      }, 520);
+      setErrorShakeKey((k) => k + 1);
+      inputRef.current?.focus();
       return;
     }
 
+    if (verification && verification.word === cleanChinese && !verification.valid) {
+      sound.playError();
+      setLocalKeyboardError({
+        word: cleanChinese,
+        message: verification.errors[0] || '詞彙未通過辭典／注音卡池檢核。',
+        missingSymbols: verificationMissingSymbols,
+        timestamp: Date.now(),
+      });
+      setErrorShakeKey((k) => k + 1);
+      inputRef.current?.focus();
+      return;
+    }
+
+    setLocalKeyboardError(null);
     onSubmitWord(trimmed);
     setInputText('');
     setComposingText('');
     setVerification(null);
     requestSeqRef.current += 1;
     setVerifying(false);
-    // Keep focus on input box for rapid continuous typing!
     setTimeout(() => {
       inputRef.current?.focus();
     }, 10);
   };
 
-  const redrawSec = Math.ceil(redrawCooldownMs / 1000);
-  const canRedraw = !disabled && redrawCooldownMs <= 0 && unlockedCount < TOTAL_ZHUYIN_COUNT;
+  // Render an interactive (or highlighted) Zhuyin tile button
+  const renderTile = (tile: ZhuyinTile, accentClass: string) => {
+    const isNew = isRecentlyUnlocked(tile.symbol);
+    const isWeakness = bossWeaknessSet.has(tile.symbol);
 
-  // Determine overall trail mood for the rail & border
-  const hasMissingLiveZhuyin = liveZhuyinSymbols.some((sym) => !poolSymbolSet.has(sym));
-  const isVerifiedMatch = Boolean(
-    verification && verification.word === committedChineseText && verification.valid,
-  );
-  const isVerifiedError = Boolean(
-    verification && verification.word === committedChineseText && !verification.valid,
-  );
-
-  const trailState: 'idle' | 'typing' | 'ready' | 'weak' | 'error' =
-    totalTrailTokens === 0
-      ? 'idle'
-      : hasMissingLiveZhuyin || isVerifiedError
-        ? 'error'
-        : isVerifiedMatch && previewHitsWeakness
-          ? 'weak'
-          : isVerifiedMatch
-            ? 'ready'
-            : 'typing';
-
-  const railProgress =
-    totalTrailTokens === 0
-      ? 0
-      : isVerifiedMatch
-        ? 1
-        : Math.min(0.92, 0.2 + committedChars.length * 0.22 + liveZhuyinSymbols.length * 0.12);
-
-  const railGradientClass =
-    trailState === 'error'
-      ? 'from-[#fb7185] via-[#f43f5e] to-[#fda4af]'
-      : trailState === 'weak'
-        ? 'from-[#f59e0b] via-[#facc15] to-[#fef08a]'
-        : trailState === 'ready'
-          ? 'from-[#10b981] via-[#34d399] to-[#e0b354]'
-          : 'from-[#059669] via-[#34d399] to-[#6ee7b7]';
-
-  const trackBorderClass =
-    strikeBurst?.tone === 'break' || strikeBurst?.tone === 'weak'
-      ? 'border-[#facc15] shadow-[0_0_20px_rgba(250,204,21,0.45)]'
-      : strikeBurst?.tone === 'normal'
-        ? 'border-[#34d399] shadow-[0_0_18px_rgba(52,211,153,0.4)]'
-        : strikeBurst?.tone === 'error'
-          ? 'border-[#fb7185] shadow-[0_0_16px_rgba(251,113,133,0.4)] animate-trail-reject'
-          : trailState === 'weak'
-            ? 'border-[#facc15]/70 shadow-[0_0_14px_rgba(250,204,21,0.22)]'
-            : trailState === 'ready'
-              ? 'border-[#34d399]/65 shadow-[0_0_12px_rgba(52,211,153,0.18)]'
-              : trailState === 'error'
-                ? 'border-[#fb7185]/60'
-                : trailState === 'typing'
-                  ? 'border-[#34d399]/40'
-                  : 'border-[#2c3549]';
-
-  const renderSymbolRow = (
-    label: string,
-    tiles: ZhuyinTile[],
-    accentClass: string,
-  ) => (
-    <div className="flex items-start gap-2">
-      <span className={`text-[11px] font-semibold w-9 shrink-0 pt-1.5 ${skin.rowLabelClass}`}>
-        {label}
-      </span>
-      <div className="flex flex-wrap gap-1.5 flex-1">
-        {tiles.map((tile) => {
-          const isMatched = highlightedSymbols.has(tile.symbol);
-          const isNew = isRecentlyUnlocked(tile.symbol);
-          return (
+    if (inputMode === 'keyboard') {
+      const isMatched = keyboardHighlightedSymbols.has(tile.symbol);
+      return (
+        <span
+          key={tile.id}
+          className={`relative inline-flex items-center justify-center min-w-[2rem] h-7 sm:h-8 px-1.5 rounded border font-bold text-sm select-none transition-all duration-150 ${
+            isMatched
+              ? 'bg-[#059669]/35 border-[#34d399] text-[#ecfdf5] shadow-[0_0_14px_rgba(52,211,153,0.75)] ring-2 ring-[#34d399]/75 scale-105 z-10'
+              : isNew
+                ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_12px_rgba(250,204,21,0.55)] scale-105'
+                : accentClass
+          }`}
+        >
+          {tile.symbol}
+          {isWeakness && (
             <span
-              key={tile.id}
-              className={`relative inline-flex items-center justify-center min-w-[2.05rem] h-8 px-1.5 rounded border font-bold text-sm select-none transition-all duration-150 ${
-                isMatched
-                  ? 'bg-[#059669]/35 border-[#34d399] text-[#ecfdf5] shadow-[0_0_16px_rgba(52,211,153,0.75)] ring-2 ring-[#34d399]/75 scale-105 z-10'
-                  : isNew
-                    ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_14px_rgba(250,204,21,0.55)] scale-105'
-                    : accentClass
-              }`}
-            >
-              {tile.symbol}
-              {isNew && (
-                <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[9px] font-black leading-tight">
-                  NEW
-                </span>
-              )}
+              className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.9)]"
+              title="命中首領弱點注音"
+            />
+          )}
+          {isNew && (
+            <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
+              NEW
             </span>
-          );
-        })}
-      </div>
-    </div>
-  );
+          )}
+        </span>
+      );
+    }
 
-  const strikePrimaryHex =
-    strikeBurst?.tone === 'break' || strikeBurst?.tone === 'weak'
-      ? '#facc15'
-      : strikeBurst?.tone === 'error'
-        ? '#fb7185'
-        : '#34d399';
+    const isSelected = lighting.selectedSymbols.has(tile.symbol);
+    const isLit = lighting.litSymbols.has(tile.symbol);
+    const isGuiding = hasDraft && isLit && !isSelected;
 
-  const strikeAccentHex =
-    strikeBurst?.tone === 'break' || strikeBurst?.tone === 'weak'
-      ? '#fef08a'
-      : strikeBurst?.tone === 'error'
-        ? '#fda4af'
-        : '#e0b354';
+    return (
+      <button
+        key={tile.id}
+        type="button"
+        disabled={disabled || !isLit}
+        onClick={() => handleTileClick(tile.symbol)}
+        className={`relative inline-flex items-center justify-center min-w-[1.85rem] h-7 px-1 rounded border font-bold text-[13px] select-none transition-all duration-150 ${
+          isSelected
+            ? 'bg-[#e0b354] border-[#fef08a] text-[#0d1018] shadow-[0_0_12px_rgba(250,204,21,0.85)] ring-2 ring-[#fef08a]/80 scale-105 z-10 cursor-pointer'
+            : isGuiding
+              ? 'bg-[#0c2d2a] border-[#34d399] text-[#ecfdf5] shadow-[0_0_10px_rgba(52,211,153,0.5)] hover:bg-[#11423d] hover:scale-105 cursor-pointer'
+              : isLit
+                ? isNew
+                  ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.5)] hover:brightness-125 cursor-pointer'
+                  : `${accentClass} hover:brightness-125 hover:border-[#e0b354] hover:scale-105 active:scale-95 cursor-pointer`
+                : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 scale-[0.95] cursor-not-allowed'
+        }`}
+      >
+        {tile.symbol}
+        {isWeakness && isLit && (
+          <span
+            className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.95)]"
+            title="命中首領弱點注音"
+          />
+        )}
+        {isNew && isLit && !isSelected && (
+          <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
+            NEW
+          </span>
+        )}
+      </button>
+    );
+  };
 
   return (
-    <div className={`${skin.panelClass} rounded-lg p-3.5 sm:p-4 flex flex-col justify-between gap-3 transition-colors duration-300`}>
-      {/* Header: Growing Personal Pool Progress & Redraw */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${skin.headerBorderClass}`}>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className={`font-display text-sm font-bold ${skin.headerTitleClass}`}>
+    <div
+      className={`${skin.panelClass} rounded-lg px-2.5 py-2 sm:px-3 sm:py-2 flex flex-col justify-between gap-1.5 transition-colors duration-300 h-full`}
+    >
+      {/* Compact Header: Pool Progress + Subtle Mode Toggle */}
+      <div
+        className={`flex items-center justify-between gap-2 pb-1 border-b ${skin.headerBorderClass}`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs min-w-0">
+          <span className={`font-display text-xs sm:text-sm font-bold ${skin.headerTitleClass}`}>
             專屬注音卡池
           </span>
           {skin.id !== 'classic_filigree' && (
             <>
-              <span aria-hidden="true" className="text-[#475569]">·</span>
-              <span className="text-[11px] font-medium" style={{ color: skin.accentHex }}>
+              <span aria-hidden="true" className="text-[#475569] hidden sm:inline">·</span>
+              <span
+                className="text-[11px] font-medium hidden sm:inline"
+                style={{ color: skin.accentHex }}
+              >
                 {skin.name}
               </span>
             </>
@@ -452,464 +586,621 @@ export function ZhuyinPoolPanel({
           <span className="font-mono tabular-nums text-[#cbd5e1]">
             {unlockedCount}/{TOTAL_ZHUYIN_COUNT} 音
           </span>
-          <span aria-hidden="true" className="text-[#475569]">·</span>
-          <span className="text-[#34d399]">
+          <span aria-hidden="true" className="text-[#475569] hidden md:inline">·</span>
+          <span className="text-[#34d399] hidden md:inline truncate">
             {unlockedCount >= TOTAL_ZHUYIN_COUNT
               ? '已解鎖全部 37 注音'
-              : '每打對 1 詞解鎖 +1 新注音'}
+              : bossWeaknessSymbols.length > 0
+                ? '打對 +1 新注音 · 黃點＝弱點'
+                : '每打對 1 詞解鎖 +1 新注音'}
           </span>
         </div>
 
+        {/* Mode Toggle: Clickable Zhuyin Rune Pool (default) vs Desktop Physical Keyboard */}
         <button
           type="button"
           onClick={() => {
-            if (!canRedraw) return;
             sound.playCursor();
-            onRedrawPool();
+            setInputMode((prev) => (prev === 'pool' ? 'keyboard' : 'pool'));
           }}
-          disabled={!canRedraw}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#3a4663] bg-[#141a2a] text-[11px] font-semibold text-[#cbd5e1] hover:border-[#e0b354] hover:text-[#fef08a] transition-colors cursor-pointer shrink-0"
           title={
-            unlockedCount >= TOTAL_ZHUYIN_COUNT
-              ? '已解鎖全部 37 個注音符號'
-              : '保留已解鎖數量重新洗牌（冷卻 12 秒）'
+            inputMode === 'pool'
+              ? '切換為實體鍵盤直接打字輸入'
+              : '切換回免鍵盤注音卡池點選拼詞'
           }
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-            canRedraw
-              ? 'border-[#4a556d] text-[#dbeafe] hover:border-[#e0b354] hover:text-white'
-              : 'border-[#252c3b] text-[#64748b] cursor-not-allowed'
-          }`}
         >
-          <RefreshCw className="w-3.5 h-3.5" />
-          {redrawSec > 0 ? `重抽 ${redrawSec}s` : '重抽卡池'}
+          {inputMode === 'pool' ? (
+            <>
+              <Keyboard className="w-3 h-3 text-[#e0b354]" />
+              <span>鍵盤輸入</span>
+            </>
+          ) : (
+            <>
+              <Wand2 className="w-3 h-3 text-[#34d399]" />
+              <span>注音點選</span>
+            </>
+          )}
         </button>
       </div>
 
-      {/* Atomic Zhuyin Symbol Rows */}
-      <div className="space-y-1.5">
-        {renderSymbolRow('聲母', initials, skin.initialTileClass)}
-        {renderSymbolRow('介音', medials, skin.medialTileClass)}
-        {renderSymbolRow('韻母', finals, skin.finalTileClass)}
-      </div>
-
-      {/* Continuous Chinese Word Input Form */}
-      <form onSubmit={handleSubmit} className="space-y-2 pt-1">
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <input
-              ref={inputRef}
-              type="text"
-              value={inputText}
-              disabled={disabled}
-              onCompositionStart={(e) => {
-                setIsComposing(true);
-                setComposingText(e.data ?? '');
-              }}
-              onCompositionUpdate={(e) => {
-                setComposingText(e.data ?? '');
-              }}
-              onCompositionEnd={(e) => {
-                setIsComposing(false);
-                setComposingText('');
-                setInputText(e.currentTarget.value);
-              }}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder={
-                disabled
-                  ? '戰鬥結束或角色已陣亡'
-                  : '連續輸入繁中詞語、聖經詞或成語，按 Enter 即時集能破盾…'
-              }
-              autoFocus
-              className={`w-full px-3.5 py-2.5 pr-9 rounded-md border text-base font-semibold text-[#f3efe6] placeholder:text-[#64748b] placeholder:text-xs placeholder:font-normal focus:outline-none disabled:opacity-45 ${skin.inputClass}`}
-            />
-            {(verifying || submittingWord) && (
-              <Loader2 className="w-4 h-4 text-[#e0b354] animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-            )}
+      {paused ? (
+        <div className="flex-1 min-h-[155px] rounded-md border border-[#e0b354]/30 bg-[#0a0e18]/90 px-4 py-5 flex flex-col items-center justify-center text-center gap-2 select-none">
+          <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#1d1810] border border-[#e0b354]/60 text-[#facc15]">
+            <Lock className="w-4 h-4" />
           </div>
-
-          <button
-            type="submit"
-            disabled={disabled || !inputText.trim() || submittingWord}
-            className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md font-bold text-sm disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${skin.submitBtnClass}`}
-          >
-            <Send className="w-4 h-4" />
-            送出集能
-          </button>
+          <div className="font-display text-sm font-bold text-[#f3efe6]">
+            暫停中 · 注音卡池已封鎖
+          </div>
+          <p className="text-[11px] text-[#94a3b8] max-w-sm leading-relaxed">
+            為避免暫停期間預先檢視注音與構思詞彙，卡池符號與拼詞欄已暫時隱藏，繼續戰鬥後將立即恢復。
+          </p>
         </div>
-
-        {/* Fluid Character Spelling Trail & Strike Impact Light Deck */}
-        <div
-          className={`relative overflow-hidden rounded-md border px-3 py-2 min-h-[3.15rem] flex flex-col justify-center transition-colors duration-150 ${skin.trailDeckBgClass} ${trackBorderClass}`}
-        >
-          {/* Strike Impact Overlay (Slash Beam + Diamond Shockwave + Pixel Sparks + Stamp) */}
-          {strikeBurst && (
-            <div
-              key={strikeBurst.id}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
-            >
-              {/* Interior luminous impact flash */}
+      ) : (
+        <>
+          {/* TOP COMPOSER & HYBRID CANDIDATE STRIP (Pool Mode) OR Classic Input (Keyboard Mode) */}
+          {inputMode === 'pool' ? (
+            <div className="space-y-1.5">
+              {/* Full-Width Composer Readout Bar */}
               <div
-                className="absolute inset-0 animate-trail-strike-flash"
-                style={{
-                  background:
-                    strikeBurst.tone === 'error'
-                      ? 'radial-gradient(ellipse at 50% 50%, rgba(251,113,133,0.34), transparent 72%)'
-                      : strikeBurst.tone === 'break' || strikeBurst.tone === 'weak'
-                        ? 'radial-gradient(ellipse at 50% 50%, rgba(250,204,21,0.36), rgba(224,179,84,0.12) 55%, transparent 80%)'
-                        : 'radial-gradient(ellipse at 50% 50%, rgba(52,211,153,0.32), rgba(224,179,84,0.1) 55%, transparent 80%)',
-                }}
-              />
-
-              {/* Fast horizontal light slash beam */}
-              {strikeBurst.tone !== 'error' && (
-                <>
-                  <div
-                    className="absolute inset-y-0 left-0 w-2/3 animate-trail-strike-sweep"
-                    style={{
-                      background: `linear-gradient(90deg, transparent 0%, ${strikePrimaryHex}66 42%, ${strikeAccentHex}ee 52%, ${strikePrimaryHex}55 64%, transparent 100%)`,
-                    }}
-                  />
-                  {/* Razor horizontal core line */}
-                  <div
-                    className="absolute top-1/2 left-0 right-0 h-[2px] -translate-y-1/2 animate-trail-strike-flash"
-                    style={{
-                      background: `linear-gradient(90deg, transparent, ${strikeAccentHex}, ${strikePrimaryHex}, transparent)`,
-                      boxShadow: `0 0 12px ${strikePrimaryHex}`,
-                    }}
-                  />
-                  {/* Central pixel diamond shockwave */}
-                  <div
-                    className="absolute left-1/2 top-1/2 w-8 h-8 border-2 animate-trail-impact-diamond"
-                    style={{
-                      borderColor: strikeAccentHex,
-                      boxShadow: `0 0 14px ${strikePrimaryHex}`,
-                    }}
-                  />
-                  {/* Radial pixel sparks */}
-                  {STRIKE_SPARK_VECTORS.map((sp, i) => (
-                    <span
-                      key={i}
-                      className="absolute left-1/2 top-1/2 animate-hd2d-spark"
-                      style={
-                        {
-                          width: `${sp.size}px`,
-                          height: `${sp.size}px`,
-                          backgroundColor: i % 2 === 0 ? strikeAccentHex : strikePrimaryHex,
-                          boxShadow: `0 0 8px ${strikePrimaryHex}`,
-                          animationDelay: `${sp.delay}ms`,
-                          '--spark-x': sp.x,
-                          '--spark-y': sp.y,
-                        } as React.CSSProperties
-                      }
-                    />
-                  ))}
-                </>
-              )}
-
-              {/* Brief strike impact stamp */}
-              <div
-                className="absolute left-1/2 top-1/2 whitespace-nowrap text-xs font-black tracking-wide animate-trail-strike-label"
-                style={{
-                  color: strikeAccentHex,
-                  textShadow: `0 0 10px ${strikePrimaryHex}, 0 1px 2px rgba(0,0,0,0.9)`,
-                }}
+                className={`w-full min-h-[2rem] px-2.5 py-0.5 rounded-md border flex items-center gap-1.5 overflow-x-auto ${skin.inputClass}`}
               >
-                {strikeBurst.label}
-              </div>
-            </div>
-          )}
-
-          {/* Main Spelling Trail Row */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            {totalTrailTokens === 0 ? (
-              <div className="flex items-center gap-2 text-xs text-[#64748b] select-none">
-                <span className="inline-block w-1.5 h-3.5 rounded-[1px] bg-[#e0b354]/60 animate-rune-caret" />
-                <span>鍵入注音符文即可即時呈現拼寫軌跡與打擊光效</span>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-y-1.5">
-                {/* 1. Committed Chinese Character Rune Nodes */}
-                {committedChars.map((ch, idx) => {
-                  const cc =
-                    verification && verification.word === committedChineseText
-                      ? verification.charChecks[idx]
-                      : undefined;
-                  const isNewestCommitted =
-                    liveZhuyinSymbols.length === 0 && idx === committedChars.length - 1;
-                  const nodeOk = cc ? cc.ok : true;
-                  const nodeToneClass = !cc
-                    ? 'bg-[#171f31] border-[#4f6287] text-[#f3efe6]'
-                    : cc.ok
-                      ? previewHitsWeakness && isVerifiedMatch
-                        ? 'bg-[#31250f] border-[#facc15] text-[#fef08a] shadow-[0_0_12px_rgba(250,204,21,0.35)]'
-                        : 'bg-[#102b24] border-[#34d399]/80 text-[#ecfdf5] shadow-[0_0_10px_rgba(52,211,153,0.28)]'
-                      : 'bg-[#32141d] border-[#fb7185] text-[#fecdd3] shadow-[0_0_10px_rgba(251,113,133,0.28)]';
-
-                  return (
-                    <div key={`ch_${idx}_${ch}`} className="inline-flex items-center">
-                      {idx > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className={`mx-1 w-3.5 h-[2px] rounded-full animate-rune-link-flow ${
-                            nodeOk
-                              ? previewHitsWeakness && isVerifiedMatch
-                                ? 'bg-gradient-to-r from-[#f59e0b] to-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.75)]'
-                                : 'bg-gradient-to-r from-[#059669] to-[#34d399] shadow-[0_0_6px_rgba(52,211,153,0.7)]'
-                              : 'bg-gradient-to-r from-[#9f1239] to-[#fb7185]'
-                          }`}
-                        />
-                      )}
-
-                      <div
-                        className={`relative inline-flex items-baseline gap-1 px-2 py-0.5 rounded border animate-rune-node-pop ${nodeToneClass}`}
-                      >
-                        <span className="text-sm font-black leading-none">{ch}</span>
-                        {cc && (
-                          <span className="text-[10px] font-mono leading-none opacity-85">
-                            {cc.pron}
-                          </span>
-                        )}
-                        {cc && !cc.ok && cc.missing.length > 0 && (
-                          <span className="text-[10px] font-bold text-[#fda4af] leading-none">
-                            缺{cc.missing.join('')}
-                          </span>
-                        )}
-
-                        {/* Keystroke micro-ripple on newest committed rune */}
-                        {isNewestCommitted && keystrokeSpark && (
-                          <span
-                            key={keystrokeSpark.id}
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0"
-                          >
-                            <span
-                              className="absolute left-1/2 top-1/2 w-7 h-7 rounded border animate-rune-keystroke-ring"
-                              style={{
-                                borderColor:
-                                  keystrokeSpark.tone === 'crimson'
-                                    ? '#fb7185'
-                                    : keystrokeSpark.tone === 'emerald'
-                                      ? '#34d399'
-                                      : '#facc15',
-                              }}
-                            />
-                            {KEYSTROKE_SPARK_VECTORS.map((v, vi) => (
-                              <span
-                                key={vi}
-                                className="absolute left-1/2 top-1/2 animate-hd2d-spark"
-                                style={
-                                  {
-                                    width: `${v.size}px`,
-                                    height: `${v.size}px`,
-                                    backgroundColor:
-                                      keystrokeSpark.tone === 'crimson' ? '#fb7185' : '#fde047',
-                                    '--spark-x': v.x,
-                                    '--spark-y': v.y,
-                                  } as React.CSSProperties
-                                }
-                              />
-                            ))}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Connector between committed characters and live composing Zhuyin */}
-                {committedChars.length > 0 && liveZhuyinSymbols.length > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="mx-1.5 w-4 h-[2px] rounded-full bg-gradient-to-r from-[#e0b354] to-[#34d399] shadow-[0_0_8px_rgba(52,211,153,0.75)] animate-rune-link-flow"
-                  />
+                {committedChars && (
+                  <span className="text-sm font-black tracking-wide text-[#fef08a] shrink-0">
+                    {committedChars}
+                  </span>
                 )}
+                {pendingSyllables.map((syl, idx) => (
+                  <span
+                    key={`${syl}_${idx}`}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#182940] border border-[#38bdf8]/60 text-[11px] font-bold text-[#e0f2fe] shrink-0"
+                  >
+                    {formatTonedSyllableDisplay(syl)}
+                  </span>
+                ))}
+                {hasDraft && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#2e2410] border border-[#facc15] text-[11px] font-black text-[#fef08a] shrink-0 animate-pulse">
+                    {lighting.draftBase}
+                  </span>
+                )}
+                {!hasPoolBuffer && (
+                  <span className="text-[11px] text-[#64748b] truncate select-none">
+                    {disabled
+                      ? '戰鬥結束或角色已陣亡'
+                      : '點擊下方注音與聲調拼詞（可連拼選同音詞或逐字點選）'}
+                  </span>
+                )}
+                {(loadingCandidates || submittingWord) && (
+                  <Loader2 className="w-3.5 h-3.5 text-[#e0b354] animate-spin ml-auto shrink-0" />
+                )}
+              </div>
 
-                {/* 2. Live In-Progress Zhuyin Symbol Trail (Instant Green / Red Feedback) */}
-                {liveZhuyinSymbols.map((sym, idx) => {
-                  const hasInPool = poolSymbolSet.has(sym);
-                  const isNewestZhuyin = idx === liveZhuyinSymbols.length - 1;
-                  return (
-                    <div key={`zy_${idx}_${sym}`} className="inline-flex items-center">
-                      {idx > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className={`mx-0.5 w-2 h-[2px] rounded-full animate-rune-link-flow ${
-                            hasInPool ? 'bg-[#34d399]/80' : 'bg-[#fb7185]/80'
-                          }`}
-                        />
-                      )}
-                      <span
-                        className={`relative inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-xs font-black animate-rune-node-pop ${
-                          hasInPool
-                            ? 'bg-[#059669]/35 border-[#34d399] text-[#ecfdf5] shadow-[0_0_12px_rgba(52,211,153,0.6)]'
-                            : 'bg-[#3d1722] border-[#fb7185] text-[#fecdd3] shadow-[0_0_10px_rgba(251,113,133,0.45)]'
-                        }`}
-                      >
-                        <span>{sym}</span>
-                        <span className="text-[10px] font-bold opacity-90">
-                          {hasInPool ? '✓' : '缺'}
+              {/* FIXED-HEIGHT HYBRID CANDIDATE BAR (方式 B) — Also displays compact feedback/errors when idle */}
+              <div
+                key={!hasPoolBuffer && wordFeedback && !wordFeedback.ok ? `pool_err_${errorShakeKey}` : 'pool_bar'}
+                className={`h-8 rounded-md border px-2 flex items-center gap-1.5 overflow-x-auto transition-colors ${
+                  !hasPoolBuffer && wordFeedback && !wordFeedback.ok
+                    ? 'border-[#fb7185]/80 bg-[#2a1218]/95 animate-hit'
+                    : 'border-[#2a344c] bg-[#0b0f19]/90'
+                }`}
+              >
+                {pendingSyllables.length > 0 ? (
+                  <>
+                    {/* 1. Multi-syllable Homophone Full-Word Candidates (1-tap instant cast!) */}
+                    {wordCandidates.length > 0 && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-bold text-[#e0b354] whitespace-nowrap select-none">
+                          詞彙:
                         </span>
-
-                        {/* Per-keystroke luminous micro-ripple & sparks on active Zhuyin symbol */}
-                        {isNewestZhuyin && keystrokeSpark && (
-                          <span
-                            key={keystrokeSpark.id}
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0"
+                        {wordCandidates.map((cand) => (
+                          <button
+                            key={cand.word}
+                            type="button"
+                            disabled={disabled || cand.used || submittingWord}
+                            onClick={() => handlePickFullWord(cand)}
+                            className={`inline-flex items-center gap-1 h-7 px-2.5 rounded border text-xs font-black transition-all whitespace-nowrap shrink-0 ${
+                              cand.used
+                                ? 'bg-[#151822] border-[#282f42] text-[#64748b] line-through cursor-not-allowed'
+                                : cand.hitsWeakness
+                                  ? 'bg-[#36280d] border-[#facc15] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.45)] hover:bg-[#4a3712] cursor-pointer'
+                                  : 'bg-[#122b29] border-[#34d399]/80 text-[#ecfdf5] shadow-[0_0_8px_rgba(52,211,153,0.3)] hover:bg-[#173a37] cursor-pointer'
+                            }`}
+                            title={
+                              cand.used
+                                ? '本場已使用過此詞'
+                                : `點選立即施放「${committedChars}${cand.word}」`
+                            }
                           >
-                            <span
-                              className="absolute left-1/2 top-1/2 w-6 h-6 rounded border animate-rune-keystroke-ring"
-                              style={{
-                                borderColor: hasInPool ? '#34d399' : '#fb7185',
-                              }}
-                            />
-                            {KEYSTROKE_SPARK_VECTORS.map((v, vi) => (
-                              <span
-                                key={vi}
-                                className="absolute left-1/2 top-1/2 animate-hd2d-spark"
-                                style={
-                                  {
-                                    width: `${v.size}px`,
-                                    height: `${v.size}px`,
-                                    backgroundColor: hasInPool ? '#6ee7b7' : '#fda4af',
-                                    '--spark-x': v.x,
-                                    '--spark-y': v.y,
-                                  } as React.CSSProperties
-                                }
-                              />
-                            ))}
+                            <span>{committedChars ? `${committedChars}${cand.word}` : cand.word}</span>
+                            {cand.used ? (
+                              <span className="text-[9px] font-semibold">已用</span>
+                            ) : cand.isBible ? (
+                              <span className="text-[9px] text-[#fde047]">聖</span>
+                            ) : cand.isIdiom ? (
+                              <span className="text-[9px] text-[#7dd3fc]">成</span>
+                            ) : null}
+                          </button>
+                        ))}
+                        <span aria-hidden="true" className="text-[#334155] mx-0.5">|</span>
+                      </div>
+                    )}
+
+                    {/* 2. Single-Character Candidates for First Pending Syllable (for custom/Bible spelling) */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-[#94a3b8] whitespace-nowrap select-none">
+                        {pendingSyllables.length >= 2 ? '單字:' : '選字或續拼:'}
+                      </span>
+                      {singleCharCandidates.map((ch) => (
+                        <button
+                          key={ch}
+                          type="button"
+                          disabled={disabled || submittingWord}
+                          onClick={() => handlePickSingleChar(ch)}
+                          className="inline-flex items-center justify-center min-w-[1.8rem] h-7 px-1.5 rounded border border-[#313d57] bg-[#151b2b] text-sm font-bold text-[#f3efe6] hover:border-[#e0b354] hover:bg-[#232b40] hover:text-[#fef08a] transition-colors cursor-pointer shrink-0"
+                        >
+                          {ch}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : hasDraft ? (
+                  <div className="flex items-center gap-2 text-xs text-[#94a3b8] whitespace-nowrap">
+                    <Sparkles className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
+                    {lighting.canCommitTone ? (
+                      <span>
+                        已拼「<strong className="text-[#fef08a]">{lighting.draftBase}</strong>」—
+                        點選亮起的<strong className="text-[#38bdf8] mx-1">聲調</strong>完成此字音，或繼續點亮起的韻母
+                      </span>
+                    ) : (
+                      <span>
+                        已選「<strong className="text-[#fef08a]">{lighting.draftBase}</strong>」—
+                        請點選下方亮起的介音或韻母
+                      </span>
+                    )}
+                  </div>
+                ) : committedChars ? (
+                  <div className="flex items-center gap-2 text-xs text-[#cbd5e1] whitespace-nowrap">
+                    <Sparkles className="w-3.5 h-3.5 text-[#34d399] shrink-0" />
+                    {Array.from(committedChars).length >= 2 ? (
+                      <span>
+                        已組「<strong className="text-[#fef08a]">{committedChars}</strong>」—
+                        可按「送出集能」立即攻擊，或繼續拼第 {Array.from(committedChars).length + 1} 字
+                      </span>
+                    ) : (
+                      <span>
+                        已選第一字「<strong className="text-[#fef08a]">{committedChars}</strong>」—
+                        請繼續點選注音拼下一個字
+                      </span>
+                    )}
+                  </div>
+                ) : wordFeedback ? (
+                  <div
+                    className={`flex items-center gap-2 text-xs w-full min-w-0 ${
+                      wordFeedback.ok ? 'text-[#e2e8f0]' : 'text-[#fecdd3]'
+                    }`}
+                  >
+                    {wordFeedback.ok ? (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
+                        <span className="font-bold text-[#fef08a] shrink-0">
+                          【{wordFeedback.word}】
+                        </span>
+                        {typeof wordFeedback.damage === 'number' && wordFeedback.damage > 0 && (
+                          <span className="font-mono text-[#fb7185] font-semibold shrink-0">
+                            -{wordFeedback.damage}
                           </span>
                         )}
-                      </span>
-                    </div>
-                  );
-                })}
-
-                {/* Active luminous typing caret at the end of the trail */}
-                <span
-                  aria-hidden="true"
-                  className={`ml-1.5 inline-block w-1.5 h-4 rounded-[1px] animate-rune-caret ${
-                    trailState === 'error'
-                      ? 'bg-[#fb7185]'
-                      : trailState === 'weak'
-                        ? 'bg-[#facc15]'
-                        : 'bg-[#34d399]'
-                  }`}
-                />
-              </div>
-            )}
-
-            {/* Right-side compact status readout (unboxed typography, non-hue-only) */}
-            {committedChineseText.length > 0 && verification && verification.word === committedChineseText && (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
-                {verification.valid ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#34d399] shrink-0" />
-                    {verification.dictStatus === 'found' && (
-                      <span className="text-[#7dd3fc] font-medium">教育部辭典 ✓</span>
+                        <span className="font-mono text-[#38bdf8] font-semibold shrink-0">
+                          +{wordFeedback.energyGain}能
+                        </span>
+                        {wordFeedback.unlockedSymbol && (
+                          <span className="text-[#fde047] font-bold shrink-0">
+                            +{wordFeedback.unlockedSymbol}音
+                          </span>
+                        )}
+                        {wordFeedback.shieldsBroken > 0 && (
+                          <span className="text-[#fb923c] font-bold shrink-0">
+                            破盾-{wordFeedback.shieldsBroken}
+                          </span>
+                        )}
+                        {(wordFeedback.bibleSnippet || wordFeedback.dictDef) && (
+                          <span className="text-[11px] text-[#94a3b8] truncate inline-flex items-center gap-1 ml-1">
+                            <BookOpen className="w-3 h-3 shrink-0" />
+                            <span className="truncate">
+                              {wordFeedback.bibleSnippet
+                                ? `${wordFeedback.bibleRef ? `[${wordFeedback.bibleRef}] ` : ''}${wordFeedback.bibleSnippet}`
+                                : wordFeedback.dictDef}
+                            </span>
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 text-[#fb7185] shrink-0" />
+                        <span className="truncate">{wordFeedback.message}</span>
+                      </>
                     )}
-                    {verification.bibleStatus === 'found' && (
-                      <span className="text-[#fde68a] font-medium">
-                        和合本({verification.bibleRef}) ✓
-                      </span>
-                    )}
-                    {previewHitsWeakness && (
-                      <span className="font-black text-[#facc15]">命中弱點破盾！</span>
-                    )}
-                  </>
+                  </div>
                 ) : (
-                  <span className="inline-flex items-center gap-1 text-[#fda4af] font-medium">
-                    <AlertCircle className="w-3.5 h-3.5 text-[#fb7185] shrink-0" />
-                    <span>{verification.errors[0]}</span>
+                  <span className="text-[11px] text-[#64748b] select-none truncate">
+                    提示：連拼多字注音（例如 ㄕˉ + ㄕㄥˉ）將自動列出「師生 / 失聲」等所有同音詞，點選即可一鍵出招！
                   </span>
                 )}
               </div>
-            )}
-          </div>
-
-          {/* Bottom Luminous Energy Progress Rail (compositor scaleX) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-[#1a2133]"
-          >
-            <div
-              className={`h-full w-full origin-left bg-gradient-to-r transition-transform duration-200 ease-out ${railGradientClass}`}
-              style={{
-                transform: `scaleX(${railProgress})`,
-                boxShadow:
-                  railProgress > 0
-                    ? trailState === 'error'
-                      ? '0 0 10px rgba(251,113,133,0.7)'
-                      : trailState === 'weak'
-                        ? '0 0 12px rgba(250,204,21,0.85)'
-                        : '0 0 10px rgba(52,211,153,0.75)'
-                    : 'none',
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Most recent submitted word feedback (shows +EP, +New Zhuyin, & Verse/Def) */}
-        {wordFeedback && (
-          <div
-            className={`rounded-md px-3 py-2 border text-xs transition-all ${
-              wordFeedback.ok
-                ? 'bg-[#141d2e] border-[#e0b354]/40 text-[#e2e8f0]'
-                : 'bg-[#2a151b] border-[#fb7185]/50 text-[#fecdd3]'
-            }`}
-          >
-            {wordFeedback.ok ? (
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
-                    <span className="font-bold text-[#f3efe6]">【{wordFeedback.word}】</span>
-                    {typeof wordFeedback.damage === 'number' && wordFeedback.damage > 0 && (
-                      <span className="font-mono tabular-nums text-[#fb7185] font-semibold">
-                        傷害 -{wordFeedback.damage}
-                      </span>
-                    )}
-                    <span className="font-mono tabular-nums text-[#38bdf8] font-semibold">
-                      +{wordFeedback.energyGain} 能量
-                    </span>
-                    {wordFeedback.unlockedSymbol && (
-                      <span className="text-[#fde047] font-bold">
-                        解鎖新注音「{wordFeedback.unlockedSymbol}」
-                      </span>
-                    )}
-                    {wordFeedback.shieldsBroken > 0 && (
-                      <span className="text-[#fb923c] font-bold">
-                        破盾 -{wordFeedback.shieldsBroken}
-                      </span>
-                    )}
-                    {wordFeedback.triggeredBreak && (
-                      <span className="text-[#facc15] font-black">BREAK 破防！</span>
-                    )}
-                  </div>
-                  {wordFeedback.passiveNote && (
-                    <span className="text-[11px] text-[#34d399]">{wordFeedback.passiveNote}</span>
+            </div>
+          ) : (
+            /* Optional Desktop Physical Keyboard Input Form */
+            <form onSubmit={handleKeyboardSubmit} className="space-y-1.5">
+              <div className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    value={inputText}
+                    disabled={disabled}
+                    onCompositionStart={(e) => {
+                      setIsComposing(true);
+                      setComposingText(e.data ?? '');
+                    }}
+                    onCompositionUpdate={(e) => {
+                      setComposingText(e.data ?? '');
+                    }}
+                    onCompositionEnd={(e) => {
+                      setIsComposing(false);
+                      setComposingText('');
+                      setInputText(e.currentTarget.value);
+                      setLocalKeyboardError(null);
+                    }}
+                    onChange={(e) => {
+                      setInputText(e.target.value);
+                      setLocalKeyboardError(null);
+                    }}
+                    placeholder={
+                      disabled
+                        ? '戰鬥結束或角色已陣亡'
+                        : '直接輸入繁中詞語、聖經詞或成語，按 Enter 集能破盾…'
+                    }
+                    autoFocus
+                    className={`w-full h-9 px-3 pr-8 rounded-md border text-sm font-semibold text-[#f3efe6] placeholder:text-[#64748b] placeholder:text-xs placeholder:font-normal focus:outline-none disabled:opacity-45 transition-colors ${
+                      localKeyboardError ||
+                      (committedChineseText &&
+                        verification &&
+                        verification.word === committedChineseText &&
+                        !verification.valid)
+                        ? 'bg-[#1b0e13] border-[#fb7185] focus:border-[#fb7185]'
+                        : committedChineseText &&
+                            verification &&
+                            verification.word === committedChineseText &&
+                            verification.valid
+                          ? 'bg-[#0d1d19] border-[#34d399] focus:border-[#34d399]'
+                          : skin.inputClass
+                    }`}
+                  />
+                  {(verifying || submittingWord) && (
+                    <Loader2 className="w-3.5 h-3.5 text-[#e0b354] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
-                {(wordFeedback.bibleSnippet || wordFeedback.dictDef) && (
-                  <div className="text-[11px] text-[#a9b3c7] flex items-start gap-1.5 truncate">
-                    <BookOpen className="w-3 h-3 mt-0.5 shrink-0 text-[#94a3b8]" />
-                    <span className="truncate">
-                      {wordFeedback.bibleSnippet
-                        ? `${wordFeedback.bibleRef ? `[${wordFeedback.bibleRef}] ` : ''}「${wordFeedback.bibleSnippet}」`
-                        : wordFeedback.dictDef}
+
+                <button
+                  type="submit"
+                  disabled={disabled || !inputText.trim() || submittingWord}
+                  className={`inline-flex items-center gap-1 h-9 px-3.5 rounded-md font-bold text-xs sm:text-sm disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${skin.submitBtnClass}`}
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  送出集能
+                </button>
+              </div>
+
+              {/* Dedicated Live Hint & Error Feedback Strip for Keyboard Input */}
+              {(() => {
+                const hasTyped = Boolean(effectiveInputText.trim());
+                const chineseLen = Array.from(committedChineseText).length;
+                const matchedVerification =
+                  committedChineseText &&
+                  verification &&
+                  verification.word === committedChineseText
+                    ? verification
+                    : null;
+
+                // Determine active state: local submit error > live verification error > live verification ok > live hint > last server feedback > idle hint
+                const isLiveInvalid = Boolean(matchedVerification && !matchedVerification.valid);
+                const isLiveValid = Boolean(matchedVerification && matchedVerification.valid);
+                const showLocalErr = Boolean(localKeyboardError);
+                const showServerErr = Boolean(
+                  !hasTyped && !showLocalErr && wordFeedback && !wordFeedback.ok,
+                );
+                const isErrorState = showLocalErr || isLiveInvalid || showServerErr;
+
+                return (
+                  <div
+                    key={isErrorState ? `kb_err_${errorShakeKey}` : 'kb_hint'}
+                    className={`min-h-[2rem] rounded-md border px-2.5 py-1 flex items-center gap-2 text-xs overflow-x-auto transition-colors ${
+                      isErrorState
+                        ? 'border-[#fb7185]/85 bg-[#2a1218]/95 text-[#fecdd3] animate-hit'
+                        : isLiveValid
+                          ? 'border-[#34d399]/75 bg-[#0e241f]/95 text-[#d1fae5]'
+                          : 'border-[#2a344c] bg-[#0b0f19]/90 text-[#cbd5e1]'
+                    }`}
+                  >
+                    {showLocalErr && localKeyboardError ? (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 text-[#fb7185] shrink-0" />
+                        <span className="font-bold text-[#fecdd3] shrink-0">無法送出：</span>
+                        <span className="truncate">{localKeyboardError.message}</span>
+                        {localKeyboardError.missingSymbols.length > 0 && (
+                          <span className="inline-flex items-center gap-1 ml-auto shrink-0">
+                            <span className="text-[10px] text-[#fda4af]">缺注音</span>
+                            {localKeyboardError.missingSymbols.map((sym) => (
+                              <span
+                                key={sym}
+                                className="px-1 py-0.2 rounded bg-[#4c1420] border border-[#fb7185]/70 text-[11px] font-black text-white"
+                              >
+                                {sym}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </>
+                    ) : isLiveInvalid && matchedVerification ? (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 text-[#fb7185] shrink-0" />
+                        <span className="font-bold text-[#fecdd3] shrink-0">
+                          【{matchedVerification.word}】
+                        </span>
+                        <span className="truncate">
+                          {matchedVerification.errors[0] || '詞彙不符合卡池注音或辭典規則'}
+                        </span>
+                        {verificationMissingSymbols.length > 0 && (
+                          <span className="inline-flex items-center gap-1 ml-auto shrink-0">
+                            <span className="text-[10px] text-[#fda4af]">缺注音</span>
+                            {verificationMissingSymbols.map((sym) => (
+                              <span
+                                key={sym}
+                                className="px-1 py-0.2 rounded bg-[#4c1420] border border-[#fb7185]/70 text-[11px] font-black text-white"
+                              >
+                                {sym}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </>
+                    ) : isLiveValid && matchedVerification ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#34d399] shrink-0" />
+                        <span className="font-bold text-[#fef08a] shrink-0">
+                          可施放【{matchedVerification.word}】
+                        </span>
+                        {matchedVerification.isBible && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#3b2d10] border border-[#facc15]/60 text-[10px] font-bold text-[#fde047] shrink-0">
+                            聖經
+                          </span>
+                        )}
+                        {matchedVerification.isIdiom && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#142a40] border border-[#38bdf8]/60 text-[10px] font-bold text-[#7dd3fc] shrink-0">
+                            成語
+                          </span>
+                        )}
+                        {verificationHitsWeakness && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#3b260d] border border-[#fb923c]/70 text-[10px] font-bold text-[#fdba74] shrink-0">
+                            命中弱點!
+                          </span>
+                        )}
+                        {(matchedVerification.bibleSnippet || matchedVerification.dictDef) && (
+                          <span className="text-[11px] text-[#a7f3d0]/90 truncate">
+                            {matchedVerification.bibleSnippet
+                              ? `${matchedVerification.bibleRef ? `[${matchedVerification.bibleRef}] ` : ''}${matchedVerification.bibleSnippet}`
+                              : matchedVerification.dictDef}
+                          </span>
+                        )}
+                        <span className="text-[10px] font-semibold text-[#6ee7b7] ml-auto shrink-0">
+                          按 Enter 送出
+                        </span>
+                      </>
+                    ) : hasTyped ? (
+                      verifying ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 text-[#e0b354] animate-spin shrink-0" />
+                          <span className="text-[#cbd5e1] truncate">
+                            正在檢核「{committedChineseText}」與注音卡池…
+                          </span>
+                        </>
+                      ) : isComposing && liveZhuyinSymbols.length > 0 ? (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                          <span className="text-[#bae6fd] truncate">
+                            拼字中（{liveZhuyinSymbols.join(' ')}）— 對應注音已在下方卡池亮起
+                          </span>
+                        </>
+                      ) : chineseLen < 2 ? (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
+                          <span className="text-[#fde68a] truncate">
+                            提示：請輸入至少 2 個繁體中文字（目前 {chineseLen} 字），下方卡池會同步亮起對應注音
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
+                          <span className="text-[#cbd5e1] truncate">
+                            輸入完成後按 Enter 即可詠唱「{committedChineseText}」集能攻擊
+                          </span>
+                        </>
+                      )
+                    ) : wordFeedback ? (
+                      wordFeedback.ok ? (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
+                          <span className="font-bold text-[#fef08a] shrink-0">
+                            【{wordFeedback.word}】
+                          </span>
+                          {typeof wordFeedback.damage === 'number' && wordFeedback.damage > 0 && (
+                            <span className="font-mono text-[#fb7185] font-semibold shrink-0">
+                              -{wordFeedback.damage}
+                            </span>
+                          )}
+                          <span className="font-mono text-[#38bdf8] font-semibold shrink-0">
+                            +{wordFeedback.energyGain}能
+                          </span>
+                          {wordFeedback.unlockedSymbol && (
+                            <span className="text-[#fde047] font-bold shrink-0">
+                              +{wordFeedback.unlockedSymbol}音
+                            </span>
+                          )}
+                          {wordFeedback.shieldsBroken > 0 && (
+                            <span className="text-[#fb923c] font-bold shrink-0">
+                              破盾-{wordFeedback.shieldsBroken}
+                            </span>
+                          )}
+                          {(wordFeedback.bibleSnippet || wordFeedback.dictDef) && (
+                            <span className="text-[11px] text-[#94a3b8] truncate inline-flex items-center gap-1 ml-1">
+                              <BookOpen className="w-3 h-3 shrink-0" />
+                              <span className="truncate">
+                                {wordFeedback.bibleSnippet
+                                  ? `${wordFeedback.bibleRef ? `[${wordFeedback.bibleRef}] ` : ''}${wordFeedback.bibleSnippet}`
+                                  : wordFeedback.dictDef}
+                              </span>
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="w-3.5 h-3.5 text-[#fb7185] shrink-0" />
+                          <span className="font-bold text-[#fecdd3] shrink-0">
+                            {wordFeedback.word ? `【${wordFeedback.word}】` : '送出失敗：'}
+                          </span>
+                          <span className="truncate">{wordFeedback.message}</span>
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
+                        <span className="text-[11px] text-[#94a3b8] truncate">
+                          {bossWeaknessSymbols.length > 0
+                            ? `提示：輸入含弱點注音「${bossWeaknessSymbols.join(' / ')}」的 2–4 字詞可破盾，輸入時將即時檢查是否可用`
+                            : '提示：輸入 2–4 字繁中詞語、成語或聖經詞按 Enter 集能，輸入時將即時檢查並標示缺少注音'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+            </form>
+          )}
+
+          {/* SMART-DIMMING INTERACTIVE ZHUYIN RUNE MATRIX + RIGHT-HAND ACTION KEYPAD */}
+          <div className="flex items-stretch gap-2">
+            <div className="flex-1 min-w-0 space-y-1">
+              {/* Row 1: 聲母 */}
+              <div className="flex items-start gap-1.5">
+                <span
+                  className={`text-[10px] font-semibold w-7 shrink-0 pt-1.5 select-none ${skin.rowLabelClass}`}
+                >
+                  聲母
+                </span>
+                <div className="flex flex-wrap gap-1 flex-1">
+                  {initials.map((tile) => renderTile(tile, skin.initialTileClass))}
+                </div>
+              </div>
+
+              {/* Row 2: 介音 + 5 聲調按鈕 (Combined compact row!) */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`text-[10px] font-semibold w-7 shrink-0 select-none ${skin.rowLabelClass}`}
+                  >
+                    介音
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {medials.map((tile) => renderTile(tile, skin.medialTileClass))}
+                  </div>
+                </div>
+
+                {inputMode === 'pool' && (
+                  <div className="flex items-center gap-1 pl-2 border-l border-[#2e3a56]">
+                    <span className="text-[10px] font-semibold text-[#7dd3fc] shrink-0 select-none">
+                      聲調
                     </span>
+                    <div className="flex items-center gap-1">
+                      {ZHUYIN_TONES.map((t) => {
+                        const isToneLit = lighting.litTones.has(t.tone);
+                        return (
+                          <button
+                            key={t.label}
+                            type="button"
+                            disabled={disabled || !isToneLit}
+                            onClick={() => handleToneClick(t.tone)}
+                            className={`inline-flex items-center justify-center h-7 px-2 min-w-[2rem] rounded border text-xs font-black select-none transition-all duration-150 ${
+                              isToneLit
+                                ? 'bg-[#12334d] border-[#38bdf8] text-[#e0f2fe] shadow-[0_0_10px_rgba(56,189,248,0.6)] hover:bg-[#1a486b] hover:scale-105 active:scale-95 cursor-pointer'
+                                : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 cursor-not-allowed'
+                            }`}
+                            title={`${t.label}（${t.displayMark}）`}
+                          >
+                            {t.tone === '' ? '一聲' : t.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-3.5 h-3.5 text-[#fb7185] shrink-0" />
-                <span>{wordFeedback.message}</span>
+
+              {/* Row 3: 韻母 */}
+              <div className="flex items-start gap-1.5">
+                <span
+                  className={`text-[10px] font-semibold w-7 shrink-0 pt-1.5 select-none ${skin.rowLabelClass}`}
+                >
+                  韻母
+                </span>
+                <div className="flex flex-wrap gap-1 flex-1">
+                  {finals.map((tile) => renderTile(tile, skin.finalTileClass))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right-Hand Action Keypad beside Zhuyin Tiles (Backspace / Clear / Submit) */}
+            {inputMode === 'pool' && (
+              <div className="shrink-0 w-[4.75rem] sm:w-[5.25rem] pl-2 border-l border-[#2a344c]/80 flex flex-col gap-1">
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    disabled={disabled || !hasPoolBuffer}
+                    onClick={handlePoolBackspace}
+                    className="inline-flex items-center justify-center h-7 rounded border border-[#33405c] bg-[#141a29] text-[#cbd5e1] hover:border-[#e0b354] hover:text-white disabled:opacity-35 cursor-pointer"
+                    title="倒退一格 (Backspace)"
+                  >
+                    <Delete className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={disabled || !hasPoolBuffer}
+                    onClick={() => {
+                      sound.playCursor();
+                      clearPoolComposer();
+                    }}
+                    className="inline-flex items-center justify-center h-7 rounded border border-[#33405c] bg-[#141a29] text-[#94a3b8] hover:border-[#fb7185] hover:text-[#fecdd3] disabled:opacity-35 cursor-pointer"
+                    title="清空目前拼音"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canSubmitPoolWord}
+                  onClick={handlePoolSubmitClick}
+                  className={`flex-1 min-h-[3.25rem] inline-flex flex-col items-center justify-center gap-0.5 px-1.5 rounded-md font-bold text-xs leading-tight disabled:opacity-35 transition-colors cursor-pointer ${skin.submitBtnClass}`}
+                  title="送出目前組好的詞彙集能攻擊 (Enter)"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>送出集能</span>
+                </button>
               </div>
             )}
           </div>
-        )}
-      </form>
+        </>
+      )}
     </div>
   );
 }

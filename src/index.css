@@ -1472,6 +1472,363 @@
   animation: atmo-night-star 2.8s ease-in-out infinite;
 }
 
+/* ==================== CHARACTER & BOSS HIT REACTION & POSE ANIMATIONS ==================== */
+/* Hero Warrior: heavy armored brace, compact knockback */
+@keyframes hit-warrior-left {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  14% { transform: translate3d(-11px, 3px, 0) rotate(-4deg) scale(1.07, 0.92); filter: brightness(2.4) saturate(0.4); }
+  36% { transform: translate3d(-7px, 2px, 0) rotate(-2deg) scale(1.03, 0.96); filter: brightness(1.65); }
+  68% { transform: translate3d(2px, 0, 0) rotate(1deg) scale(0.99, 1.02); filter: brightness(1.15); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes hit-warrior-right {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  14% { transform: translate3d(11px, 3px, 0) rotate(4deg) scale(1.07, 0.92); filter: brightness(2.4) saturate(0.4); }
+  36% { transform: translate3d(7px, 2px, 0) rotate(2deg) scale(1.03, 0.96); filter: brightness(1.65); }
+  68% { transform: translate3d(-2px, 0, 0) rotate(-1deg) scale(0.99, 1.02); filter: brightness(1.15); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+/* Hero Agile (Hunter / Thief): nimble hop-skid backward recoil */
+@keyframes hit-agile-left {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  16% { transform: translate3d(-24px, -7px, 0) rotate(-9deg) scale(0.94, 1.06); filter: brightness(2.35) saturate(0.35); }
+  44% { transform: translate3d(-16px, 3px, 0) rotate(-4deg) scale(1.05, 0.94); filter: brightness(1.55); }
+  74% { transform: translate3d(-4px, 0, 0) rotate(-1deg) scale(1); filter: brightness(1.1); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes hit-agile-right {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  16% { transform: translate3d(24px, -7px, 0) rotate(9deg) scale(0.94, 1.06); filter: brightness(2.35) saturate(0.35); }
+  44% { transform: translate3d(16px, 3px, 0) rotate(4deg) scale(1.05, 0.94); filter: brightness(1.55); }
+  74% { transform: translate3d(4px, 0, 0) rotate(1deg) scale(1); filter: brightness(1.1); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+/* Hero Caster (Scholar / Cleric / Bard): lighter frame blown back with fuller lean */
+@keyframes hit-caster-left {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  18% { transform: translate3d(-22px, -3px, 0) rotate(-12deg) scale(0.95, 1.05); filter: brightness(2.45) saturate(0.3); }
+  46% { transform: translate3d(-14px, 2px, 0) rotate(-6deg) scale(1.04, 0.96); filter: brightness(1.6); }
+  76% { transform: translate3d(3px, 0, 0) rotate(2deg) scale(1); filter: brightness(1.15); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes hit-caster-right {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  18% { transform: translate3d(22px, -3px, 0) rotate(12deg) scale(0.95, 1.05); filter: brightness(2.45) saturate(0.3); }
+  46% { transform: translate3d(14px, 2px, 0) rotate(6deg) scale(1.04, 0.96); filter: brightness(1.6); }
+  76% { transform: translate3d(-3px, 0, 0) rotate(-2deg) scale(1); filter: brightness(1.15); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+/* Heavy / Weakness Hit with ~75ms Hit-Stop freeze jolt */
+@keyframes hit-heavy-left {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  6% { transform: translate3d(-4px, -2px, 0) rotate(-3deg) scale(0.94, 1.08); filter: brightness(3.0) contrast(1.25) saturate(0.2); }
+  14% { transform: translate3d(-1px, 2px, 0) rotate(-4deg) scale(0.94, 1.08); filter: brightness(2.8) contrast(1.2) saturate(0.25); }
+  30% { transform: translate3d(-32px, -8px, 0) rotate(-15deg) scale(0.92, 1.08); filter: brightness(2.2) drop-shadow(0 0 14px #fb7185); }
+  58% { transform: translate3d(-20px, 4px, 0) rotate(-7deg) scale(1.08, 0.91); filter: brightness(1.45); }
+  82% { transform: translate3d(4px, 0, 0) rotate(2deg) scale(0.98, 1.02); filter: brightness(1.1); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes hit-heavy-right {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  6% { transform: translate3d(4px, -2px, 0) rotate(3deg) scale(0.94, 1.08); filter: brightness(3.0) contrast(1.25) saturate(0.2); }
+  14% { transform: translate3d(1px, 2px, 0) rotate(4deg) scale(0.94, 1.08); filter: brightness(2.8) contrast(1.2) saturate(0.25); }
+  30% { transform: translate3d(32px, -8px, 0) rotate(15deg) scale(0.92, 1.08); filter: brightness(2.2) drop-shadow(0 0 14px #fb7185); }
+  58% { transform: translate3d(20px, 4px, 0) rotate(7deg) scale(1.08, 0.91); filter: brightness(1.45); }
+  82% { transform: translate3d(-4px, 0, 0) rotate(-2deg) scale(0.98, 1.02); filter: brightness(1.1); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+/* Guard / Invincible Deflect: braced micro-recoil with bright shield flash */
+@keyframes hit-guard-left {
+  0% { transform: translate3d(0, 0, 0) scale(1); filter: brightness(1); }
+  22% { transform: translate3d(-6px, 2px, 0) scale(1.05, 0.96); filter: brightness(1.75) drop-shadow(0 0 14px #fde047); }
+  55% { transform: translate3d(-2px, 0, 0) scale(1.02, 0.99); filter: brightness(1.3); }
+  100% { transform: translate3d(0, 0, 0) scale(1); filter: brightness(1); }
+}
+
+@keyframes hit-guard-right {
+  0% { transform: translate3d(0, 0, 0) scale(1); filter: brightness(1); }
+  22% { transform: translate3d(6px, 2px, 0) scale(1.05, 0.96); filter: brightness(1.75) drop-shadow(0 0 14px #fde047); }
+  55% { transform: translate3d(2px, 0, 0) scale(1.02, 0.99); filter: brightness(1.3); }
+  100% { transform: translate3d(0, 0, 0) scale(1); filter: brightness(1); }
+}
+
+/* Boss Per-Species Hit Animations (Boss on RIGHT facing LEFT -> knocked RIGHT +X) */
+@keyframes boss-hit-treant {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  18% { transform: translate3d(18px, 3px, 0) rotate(5deg) scale(1.04, 0.95); filter: brightness(2.35) saturate(0.45) drop-shadow(0 0 18px #4ade80); }
+  48% { transform: translate3d(12px, 4px, 0) rotate(3deg) scale(1.03, 0.96); filter: brightness(1.45); }
+  76% { transform: translate3d(-4px, 0, 0) rotate(-1deg) scale(0.99, 1.01); filter: brightness(1.1); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes boss-hit-drake {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  16% { transform: translate3d(24px, -10px, 0) rotate(8deg) scale(0.96, 1.05); filter: brightness(2.5) drop-shadow(0 0 22px #f97316); }
+  44% { transform: translate3d(14px, 2px, 0) rotate(4deg) scale(1.05, 0.95); filter: brightness(1.65); }
+  74% { transform: translate3d(-4px, -2px, 0) rotate(-1deg) scale(1); filter: brightness(1.15); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes boss-hit-astral {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  14% { transform: translate3d(20px, -6px, 0) rotate(6deg) skewX(-5deg); filter: brightness(2.55) drop-shadow(-6px 0 10px #38bdf8) drop-shadow(6px 0 10px #c084fc); }
+  34% { transform: translate3d(10px, 2px, 0) rotate(3deg) skewX(4deg); filter: brightness(1.8) drop-shadow(5px 0 8px #38bdf8) drop-shadow(-5px 0 8px #fde047); }
+  62% { transform: translate3d(14px, -2px, 0) rotate(2deg) skewX(-2deg); filter: brightness(1.35); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) skewX(0deg) scale(1); filter: brightness(1); }
+}
+
+/* Boss Heavy / Weakness Hit with ~75ms Hit-Stop Freeze + Deep Recoil */
+@keyframes boss-hit-heavy {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  6% { transform: translate3d(4px, -3px, 0) rotate(2deg) scale(0.95, 1.06); filter: brightness(3.1) contrast(1.25) saturate(0.2); }
+  13% { transform: translate3d(1px, 2px, 0) rotate(3deg) scale(0.95, 1.06); filter: brightness(2.9) contrast(1.2) drop-shadow(0 0 24px #facc15); }
+  30% { transform: translate3d(34px, -10px, 0) rotate(10deg) scale(0.93, 1.07); filter: brightness(2.25) drop-shadow(0 0 24px #38bdf8); }
+  58% { transform: translate3d(22px, 6px, 0) rotate(5deg) scale(1.08, 0.92); filter: brightness(1.45); }
+  84% { transform: translate3d(-5px, 0, 0) rotate(-1.5deg) scale(0.99, 1.02); filter: brightness(1.1); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+
+/* Boss BREAK Shatter Collapse Impact */
+@keyframes boss-hit-break {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  7% { transform: translate3d(5px, -4px, 0) rotate(3deg) scale(0.94, 1.08); filter: brightness(3.4) saturate(0.15) drop-shadow(0 0 32px #fde047); }
+  15% { transform: translate3d(-2px, 2px, 0) rotate(4deg) scale(0.94, 1.08); filter: brightness(3.1) drop-shadow(0 0 32px #facc15); }
+  36% { transform: translate3d(38px, -12px, 0) rotate(12deg) scale(0.94, 1.06); filter: brightness(2.3) drop-shadow(0 0 26px #facc15); }
+  68% { transform: translate3d(10px, 16px, 0) rotate(-7deg) scale(1.06, 0.9); filter: brightness(1.3); }
+  100% { transform: translate3d(0, 12px, 0) rotate(-5deg) scale(0.98, 0.94); filter: brightness(0.9) saturate(0.82); }
+}
+
+/* Persistent Boss BREAK Staggered / Trembling Posture */
+@keyframes boss-broken-stagger {
+  0%, 100% {
+    transform: translate3d(-2px, 12px, 0) rotate(-5.5deg) scale(0.98, 0.94);
+    filter: brightness(0.88) saturate(0.78);
+  }
+  25% {
+    transform: translate3d(2px, 14px, 0) rotate(-4.2deg) scale(0.99, 0.93);
+    filter: brightness(0.94) saturate(0.84);
+  }
+  50% {
+    transform: translate3d(-1.5px, 13px, 0) rotate(-6deg) scale(0.97, 0.94);
+    filter: brightness(0.85) saturate(0.76);
+  }
+  75% {
+    transform: translate3d(1.5px, 11px, 0) rotate(-4.6deg) scale(0.98, 0.95);
+    filter: brightness(0.92) saturate(0.82);
+  }
+}
+
+/* Persistent Hero Low-HP Panting Posture (<= 30% HP) */
+@keyframes hero-low-hp-right {
+  0%, 100% {
+    transform: translate3d(0, 4px, 0) rotate(-5deg) scale(1.02, 0.95);
+  }
+  45% {
+    transform: translate3d(-1px, 1px, 0) rotate(-3deg) scale(0.99, 0.98);
+  }
+}
+
+@keyframes hero-low-hp-left {
+  0%, 100% {
+    transform: translate3d(0, 4px, 0) rotate(5deg) scale(1.02, 0.95);
+  }
+  45% {
+    transform: translate3d(1px, 1px, 0) rotate(3deg) scale(0.99, 0.98);
+  }
+}
+
+/* Hero KO Fallen Collapse Posture */
+@keyframes hero-ko-right {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    filter: brightness(2) grayscale(0.2);
+    opacity: 1;
+  }
+  30% {
+    transform: translate3d(-16px, -4px, 0) rotate(-26deg) scale(0.96);
+    filter: brightness(1.3) grayscale(0.5);
+    opacity: 0.9;
+  }
+  72% {
+    transform: translate3d(-14px, 18px, 0) rotate(-72deg) scale(0.9);
+    filter: brightness(0.8) grayscale(0.85);
+    opacity: 0.52;
+  }
+  100% {
+    transform: translate3d(-12px, 16px, 0) rotate(-66deg) scale(0.88);
+    filter: brightness(0.75) grayscale(0.9);
+    opacity: 0.45;
+  }
+}
+
+@keyframes hero-ko-left {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    filter: brightness(2) grayscale(0.2);
+    opacity: 1;
+  }
+  30% {
+    transform: translate3d(16px, -4px, 0) rotate(26deg) scale(0.96);
+    filter: brightness(1.3) grayscale(0.5);
+    opacity: 0.9;
+  }
+  72% {
+    transform: translate3d(14px, 18px, 0) rotate(72deg) scale(0.9);
+    filter: brightness(0.8) grayscale(0.85);
+    opacity: 0.52;
+  }
+  100% {
+    transform: translate3d(12px, 16px, 0) rotate(66deg) scale(0.88);
+    filter: brightness(0.75) grayscale(0.9);
+    opacity: 0.45;
+  }
+}
+
+/* Hit Debris, Guard Hex Ripple, Impact Starburst, Shield Shatter Shards */
+@keyframes hit-debris-fly {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(0deg) scale(0.45);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--debris-x) * 0.3), calc(var(--debris-y) * 0.3), 0) rotate(calc(var(--debris-rot) * 0.35)) scale(1.15);
+  }
+  74% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) translate3d(calc(var(--debris-x) * 0.92), calc(var(--debris-y) * 0.92), 0) rotate(var(--debris-rot)) scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--debris-x), calc(var(--debris-y) + 16px), 0) rotate(calc(var(--debris-rot) * 1.25)) scale(0.35);
+  }
+}
+
+@keyframes shield-shard-blast {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(0deg) scale(0.35);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--debris-x) * 0.38), calc(var(--debris-y) * 0.38), 0) rotate(calc(var(--debris-rot) * 0.4)) scale(1.22);
+  }
+  70% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) translate3d(calc(var(--debris-x) * 0.9), calc(var(--debris-y) * 0.9), 0) rotate(var(--debris-rot)) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--debris-x), calc(var(--debris-y) + 28px), 0) rotate(calc(var(--debris-rot) * 1.4)) scale(0.3);
+  }
+}
+
+@keyframes hit-starburst-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.25) rotate(-20deg);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.2) rotate(12deg);
+  }
+  65% {
+    opacity: 0.75;
+    transform: translate(-50%, -50%) scale(1.05) rotate(24deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.45) rotate(36deg);
+  }
+}
+
+@keyframes hit-impact-ring {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.22);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.85);
+  }
+}
+
+@keyframes guard-ripple-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.45);
+  }
+  24% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1.12);
+  }
+  72% {
+    opacity: 0.8;
+    transform: translateY(-50%) scale(1.24);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-50%) scale(1.42);
+  }
+}
+
+@keyframes guard-tag-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.06);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.95);
+  }
+}
+
+.animate-hit-warrior-left { animation: hit-warrior-left 430ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-warrior-right { animation: hit-warrior-right 430ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-agile-left { animation: hit-agile-left 450ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-agile-right { animation: hit-agile-right 450ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-caster-left { animation: hit-caster-left 480ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-caster-right { animation: hit-caster-right 480ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-heavy-left { animation: hit-heavy-left 580ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-heavy-right { animation: hit-heavy-right 580ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-guard-left { animation: hit-guard-left 330ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-hit-guard-right { animation: hit-guard-right 330ms cubic-bezier(0.16, 1, 0.3, 1); }
+
+.animate-boss-hit-treant { animation: boss-hit-treant 540ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-boss-hit-drake { animation: boss-hit-drake 500ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-boss-hit-astral { animation: boss-hit-astral 520ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-boss-hit-heavy { animation: boss-hit-heavy 620ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-boss-hit-break { animation: boss-hit-break 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-boss-broken-stagger { animation: boss-broken-stagger 1.15s ease-in-out infinite; }
+
+.animate-hero-low-hp-right { animation: hero-low-hp-right 1.05s ease-in-out infinite; }
+.animate-hero-low-hp-left { animation: hero-low-hp-left 1.05s ease-in-out infinite; }
+.animate-hero-ko-right { animation: hero-ko-right 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-hero-ko-left { animation: hero-ko-left 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+.animate-hit-debris { animation: hit-debris-fly 560ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-shield-shard { animation: shield-shard-blast 760ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-hit-starburst { animation: hit-starburst-pop 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-hit-impact-ring { animation: hit-impact-ring 520ms ease-out forwards; }
+.animate-guard-ripple { animation: guard-ripple-pop 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-guard-tag { animation: guard-tag-rise 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
 @media (prefers-reduced-motion: reduce) {
   .hd2d-godray,
   .animate-breathe,
@@ -1506,9 +1863,337 @@
   .animate-atmo-ember,
   .animate-atmo-starfall,
   .animate-atmo-wind-mote,
-  .animate-atmo-night-star {
+  .animate-atmo-night-star,
+  .animate-boss-broken-stagger,
+  .animate-hero-low-hp-right,
+  .animate-hero-low-hp-left,
+  .animate-hit-debris,
+  .animate-shield-shard,
+  .animate-hit-starburst,
+  .animate-hit-impact-ring,
+  .animate-guard-ripple,
+  .animate-max-energy-panel,
+  .animate-max-energy-shimmer,
+  .animate-max-energy-aura,
+  .animate-max-ult-pulse {
     animation: none;
   }
+}
+
+/* ==================== MAX 10/10 ENERGY FULL ALERT ANIMATIONS ==================== */
+@keyframes max-energy-panel-glow {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.28), inset 0 0 12px rgba(250, 204, 21, 0.08);
+    border-color: rgba(250, 204, 21, 0.72);
+  }
+  50% {
+    box-shadow: 0 0 26px rgba(250, 204, 21, 0.58), inset 0 0 18px rgba(250, 204, 21, 0.16);
+    border-color: rgba(254, 240, 138, 0.98);
+  }
+}
+
+@keyframes max-energy-shimmer-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes max-energy-hero-aura {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.65;
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+    box-shadow: 0 0 26px rgba(254, 240, 138, 0.85);
+  }
+}
+
+@keyframes max-ult-pulse {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(250, 204, 21, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(250, 204, 21, 0.72);
+  }
+}
+
+.animate-max-energy-panel {
+  animation: max-energy-panel-glow 1.8s ease-in-out infinite;
+}
+
+.animate-max-energy-shimmer {
+  animation: max-energy-shimmer-sweep 1.8s ease-in-out infinite;
+}
+
+.animate-max-energy-aura {
+  animation: max-energy-hero-aura 1.6s ease-in-out infinite;
+}
+
+.animate-max-ult-pulse {
+  animation: max-ult-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes mvp-bar-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(360%) skewX(-20deg);
+  }
+}
+
+.animate-mvp-bar-sheen {
+  animation: mvp-bar-sheen 2.4s ease-in-out infinite;
+}
+
+/* ==================== 32-BIT PIXEL COMBAT VFX & STATUS ICON KEYFRAMES ==================== */
+@keyframes vfx-hit-normal-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.32) rotate(-10deg);
+    filter: brightness(2.0);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.14) rotate(4deg);
+    filter: brightness(1.35);
+  }
+  68% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.06) rotate(8deg);
+    filter: brightness(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.28) rotate(12deg);
+    filter: brightness(0.9);
+  }
+}
+
+@keyframes vfx-hit-crit-burst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.28) rotate(-14deg);
+    filter: brightness(2.6) drop-shadow(0 0 24px rgba(250, 204, 21, 0.95));
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.36) rotate(6deg);
+    filter: brightness(1.8) drop-shadow(0 0 28px rgba(239, 68, 68, 0.95));
+  }
+  38% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.18) rotate(-4deg);
+    filter: brightness(1.4) drop-shadow(0 0 20px rgba(250, 204, 21, 0.85));
+  }
+  72% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.3) rotate(5deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.56) rotate(10deg);
+  }
+}
+
+@keyframes vfx-crit-screen-flash {
+  0% {
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.36;
+  }
+  52% {
+    opacity: 0.12;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes vfx-heal-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 26px) scale(0.68);
+    filter: brightness(1.6) drop-shadow(0 0 14px rgba(52, 211, 153, 0.85));
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, 4px) scale(1.06);
+    filter: brightness(1.25) drop-shadow(0 0 18px rgba(167, 243, 208, 0.9));
+  }
+  74% {
+    opacity: 0.9;
+    transform: translate(-50%, -22px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -42px) scale(0.96);
+  }
+}
+
+@keyframes vfx-shield-break-shatter {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.42) rotate(-6deg);
+    filter: brightness(2.5) drop-shadow(0 0 28px rgba(56, 189, 248, 0.95));
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.24) rotate(3deg);
+    filter: brightness(1.6) drop-shadow(0 0 32px rgba(125, 211, 252, 0.95));
+  }
+  65% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.34) rotate(-2deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.62) rotate(4deg);
+  }
+}
+
+@keyframes vfx-dot-poison-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 16px) scale(0.58);
+    filter: brightness(1.4) drop-shadow(0 0 12px rgba(132, 204, 22, 0.85));
+  }
+  26% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.12);
+  }
+  70% {
+    opacity: 0.92;
+    transform: translate(-50%, -20px) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -34px) scale(0.88);
+  }
+}
+
+@keyframes vfx-dot-burn-flare {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.55) rotate(-5deg);
+    filter: brightness(1.9) drop-shadow(0 0 16px rgba(249, 115, 22, 0.95));
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.18) rotate(4deg);
+  }
+  52% {
+    opacity: 0.95;
+    transform: translate(-50%, -12px) scale(1.06) rotate(-3deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -28px) scale(0.86) rotate(4deg);
+  }
+}
+
+@keyframes vfx-status-buff-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 22px) scale(0.68);
+    filter: brightness(1.7) drop-shadow(0 0 14px rgba(250, 204, 21, 0.9));
+  }
+  26% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.1);
+  }
+  74% {
+    opacity: 0.92;
+    transform: translate(-50%, -24px) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -40px) scale(0.92);
+  }
+}
+
+@keyframes vfx-status-debuff-drop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -26px) scale(1.12);
+    filter: brightness(1.7) drop-shadow(0 0 14px rgba(168, 85, 247, 0.9));
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.04);
+  }
+  74% {
+    opacity: 0.92;
+    transform: translate(-50%, 12px) scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 24px) scale(0.86);
+  }
+}
+
+@keyframes status-icon-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+.animate-vfx-hit-normal {
+  animation: vfx-hit-normal-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-hit-crit {
+  animation: vfx-hit-crit-burst 580ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-crit-flash {
+  animation: vfx-crit-screen-flash 380ms ease-out forwards;
+}
+
+.animate-vfx-heal-rise {
+  animation: vfx-heal-rise 960ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-shield-break {
+  animation: vfx-shield-break-shatter 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-dot-poison {
+  animation: vfx-dot-poison-pop 840ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-dot-burn {
+  animation: vfx-dot-burn-flare 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-status-buff-rise {
+  animation: vfx-status-buff-rise 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-vfx-status-debuff-drop {
+  animation: vfx-status-debuff-drop 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-status-icon-bob {
+  animation: status-icon-bob 1.8s ease-in-out infinite;
 }
 
 /* Custom subtle scrollbar */

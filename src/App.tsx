@@ -31,6 +31,7 @@ import {
   submitHeroWord,
   toggleBattlePause,
 } from './shared/battleEngine.ts';
+import { getNextStage } from './shared/jobs.ts';
 import type {
   BattleState,
   DictionarySettings,
@@ -112,6 +113,9 @@ export default function App() {
         : null;
   const activeMyCombatantId = screen === 'solo_battle' ? 'solo_hero' : mp.myCombatantId;
 
+  const activeWordFeedback =
+    screen === 'solo_battle' ? soloWordFeedback : mp.wordFeedback;
+
   useEffect(() => {
     if (activeBattle?.id) {
       achievements.clearBattleNewUnlocks();
@@ -119,18 +123,24 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBattle?.id]);
 
+  // Track word achievements from private per-player feedback (never overwritten by teammates/bots)
   useEffect(() => {
-    const ev = activeBattle?.lastWordEvent;
-    if (!ev || !ev.ok || !activeMyCombatantId || ev.actorId !== activeMyCombatantId) return;
-    const poolSize = activeBattle.poolsByCombatantId[activeMyCombatantId]?.length ?? 13;
-    achievements.recordWordEvent(ev, poolSize);
-  }, [activeBattle?.lastWordEvent, activeBattle?.poolsByCombatantId, activeMyCombatantId, achievements.recordWordEvent]);
+    if (!activeWordFeedback || !activeWordFeedback.ok || !activeMyCombatantId) return;
+    if (activeWordFeedback.actorId !== activeMyCombatantId) return;
+    const poolSize = activeBattle?.poolsByCombatantId[activeMyCombatantId]?.length ?? 13;
+    achievements.recordWordEvent(activeWordFeedback, poolSize);
+  }, [
+    activeWordFeedback,
+    activeBattle?.poolsByCombatantId,
+    activeMyCombatantId,
+    achievements.recordWordEvent,
+  ]);
 
+  // Reconcile skillsCast & breaksTriggered (both word & skill breaks) directly from authoritative combatant stats
   useEffect(() => {
-    const anim = activeBattle?.lastAnimation;
-    if (!anim || !activeMyCombatantId || anim.actorId !== activeMyCombatantId) return;
-    achievements.recordSkillAnimation(anim.id);
-  }, [activeBattle?.lastAnimation, activeMyCombatantId, achievements.recordSkillAnimation]);
+    if (!activeBattle || !activeMyCombatantId) return;
+    achievements.syncCombatantStats(activeBattle, activeMyCombatantId);
+  }, [activeBattle, activeMyCombatantId, achievements.syncCombatantStats]);
 
   useEffect(() => {
     if (!activeBattle || activeBattle.status === 'ongoing') return;
@@ -290,6 +300,7 @@ export default function App() {
     return (
       <>
         <BattleArena
+          key={soloBattle.id}
           battle={soloBattle}
           myCombatantId="solo_hero"
           wordFeedback={soloWordFeedback}
@@ -317,6 +328,12 @@ export default function App() {
           }}
           onRestartOrLobby={() => {
             if (lastSoloConfig) startSoloBattle(lastSoloConfig);
+          }}
+          onNextStage={() => {
+            const next = getNextStage(soloBattle.stageId);
+            if (next && lastSoloConfig) {
+              startSoloBattle({ ...lastSoloConfig, stageId: next.id });
+            }
           }}
           onExit={() => {
             setSoloBattle(null);
@@ -353,17 +370,20 @@ export default function App() {
     return (
       <>
         <BattleArena
+          key={mp.battle.id}
           battle={mp.battle}
           myCombatantId={mp.myCombatantId}
           wordFeedback={mp.wordFeedback}
           serverError={mp.error}
           onClearServerError={mp.clearError}
           isHost={isHost}
+          submittingWord={mp.submittingWord}
           onSubmitWord={mp.submitWord}
           onCastSkill={mp.castSkill}
           onTogglePause={mp.togglePause}
           onRedrawPool={mp.redrawPool}
           onRestartOrLobby={mp.returnToLobby}
+          onNextStage={mp.room.mode === 'coop' ? mp.startNextStage : undefined}
           onExit={() => {
             mp.leaveRoom();
             setScreen('title');
@@ -507,6 +527,10 @@ export default function App() {
           <MultiplayerHubView
             mp={mp}
             playerId={playerId}
+            nickname={nickname}
+            equippedTitleId={achievements.profile.equippedTitleId}
+            equippedPoolSkinId={achievements.profile.equippedPoolSkinId}
+            onOpenAchievements={openAchievements}
             initialMode={mpInitialMode}
             initialJoinCode={initialUrlRoomCode}
             onBack={() => {

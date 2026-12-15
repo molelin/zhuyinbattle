@@ -135,6 +135,28 @@ export interface CombatantBuffs {
   invincibleMs: number;
   vulnMs: number;
   shieldHp: number;
+  poisonMs?: number;
+  poisonTickAccumMs?: number;
+  poisonDmgPerTick?: number;
+  burnMs?: number;
+  burnTickAccumMs?: number;
+  burnDmgPerTick?: number;
+}
+
+export type CreativeAwardTone = 'gold' | 'hype' | 'funny' | 'roast';
+
+export interface CombatantRadarScores {
+  offense: number;
+  breakControl: number;
+  sustain: number;
+  support: number;
+  lexicon: number;
+}
+
+export interface CombatantWordMix {
+  general: number;
+  idiom: number;
+  bible: number;
 }
 
 export interface CombatantBattleStats {
@@ -149,6 +171,17 @@ export interface CombatantBattleStats {
   highestSingleHit: number;
   bestWord?: string;
   bestWordDamage?: number;
+  bibleWordsCount?: number;
+  idiomWordsCount?: number;
+  generalWordsCount?: number;
+  ultimatesCast?: number;
+  damageTaken?: number;
+  /** Battle elapsed ms when this combatant last cast a word or skill */
+  lastActionElapsedMs?: number;
+  /** Longest continuous idle stretch in ms during battle */
+  longestIdleMs?: number;
+  /** True if this combatant delivered the final lethal blow */
+  landedKillingBlow?: boolean;
 }
 
 export interface CombatantRankingRow {
@@ -163,6 +196,20 @@ export interface CombatantRankingRow {
   damageSharePct: number;
   wordsSubmitted: number;
   stats: CombatantBattleStats;
+  /** 0-100 normalized 5-axis radar values */
+  radar: CombatantRadarScores;
+  /** Breakdown of cast words by dictionary category */
+  wordMix: CombatantWordMix;
+  /** Finalized longest idle stretch in seconds (including tail idle) */
+  longestIdleSec: number;
+  /** Personalized humorous / creative post-battle award title */
+  awardTitle: string;
+  /** Short witty flavor text / roast explaining why they earned it */
+  awardQuip: string;
+  /** Visual accent tone for the award card */
+  awardTone: CreativeAwardTone;
+  /** Short category stamp (e.g. '本場槽點', '手速怪獸', '全場大腿') */
+  awardTag: string;
 }
 
 export interface BattleMvpSummary {
@@ -221,7 +268,7 @@ export interface FloatingEvent {
   id: string;
   targetId: string;
   value: string;
-  tone: 'damage' | 'weak' | 'break' | 'heal' | 'buff' | 'energy' | 'miss';
+  tone: 'damage' | 'crit' | 'weak' | 'break' | 'heal' | 'buff' | 'debuff' | 'poison' | 'burn' | 'energy' | 'miss';
   timestamp: number;
 }
 
@@ -240,6 +287,7 @@ export interface ActionAnimation {
   bibleSnippet?: string;
   isBibleAndIdiom?: boolean;
   isUltimate?: boolean;
+  isCrit?: boolean;
   triggeredBreak: boolean;
   hitWeakness: boolean;
   passiveTriggered?: string;
@@ -256,6 +304,7 @@ export interface WordSubmitFeedback {
   category?: WordCategory;
   message: string;
   damage?: number;
+  isCrit?: boolean;
   energyGain: number;
   unlockedSymbol: string | null;
   hitWeakness: boolean;
@@ -387,8 +436,10 @@ export type ClientWsMessage =
       mode?: 'coop' | 'pvp';
     }
   | { type: 'room:add_bot'; jobId?: JobId; team?: 'party' | 'red' | 'blue' }
+  | { type: 'room:set_bot_job'; slotId: string; jobId: JobId }
   | { type: 'room:remove_bot'; slotId: string }
   | { type: 'room:start' }
+  | { type: 'room:next_stage' }
   | { type: 'room:return_lobby' }
   | { type: 'battle:redraw_pool' }
   | { type: 'battle:toggle_pause' }

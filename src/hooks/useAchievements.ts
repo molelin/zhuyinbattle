@@ -106,7 +106,7 @@ export interface AchievementsApi {
   equipTitle: (titleId: TravelerTitleId) => void;
   equipPoolSkin: (skinId: PoolSkinId) => void;
   recordWordEvent: (feedback: WordSubmitFeedback, currentPoolSize: number) => void;
-  recordSkillAnimation: (animationId: string) => void;
+  syncCombatantStats: (battle: BattleState, myCombatantId: string | null) => void;
   recordBattleResult: (battle: BattleState, myCombatantId: string | null) => void;
 }
 
@@ -115,9 +115,11 @@ export function useAchievements(): AchievementsApi {
   const [toasts, setToasts] = useState<AchievementToastItem[]>([]);
   const [battleNewUnlocks, setBattleNewUnlocks] = useState<AchievementDefinition[]>([]);
 
-  // Deduplication sets so re-renders / WebSocket ticks never double-count the same event
+  // Deduplication sets & per-battle monotonic sync counters so re-renders / WebSocket ticks never double-count or drop events
   const seenWordIdsRef = useRef<Set<string>>(new Set());
-  const seenSkillAnimIdsRef = useRef<Set<string>>(new Set());
+  const syncedBattleCountersRef = useRef<
+    Map<string, { skillsCast: number; breaksTriggered: number }>
+  >(new Map());
   const seenBattleEndIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -227,25 +229,49 @@ export function useAchievements(): AchievementsApi {
         bibleWords: s.bibleWords + (isBible ? 1 : 0),
         idiomWords: s.idiomWords + (isIdiom ? 1 : 0),
         weaknessHits: s.weaknessHits + (feedback.hitWeakness ? 1 : 0),
-        totalBreaks: s.totalBreaks + (feedback.triggeredBreak ? 1 : 0),
         maxPoolSize: Math.max(s.maxPoolSize, currentPoolSize),
       }));
     },
     [applyStatsUpdate],
   );
 
-  const recordSkillAnimation = useCallback(
-    (animationId: string) => {
-      if (!animationId || seenSkillAnimIdsRef.current.has(animationId)) return;
-      seenSkillAnimIdsRef.current.add(animationId);
-      if (seenSkillAnimIdsRef.current.size > 400) {
-        const recent = Array.from(seenSkillAnimIdsRef.current).slice(-200);
-        seenSkillAnimIdsRef.current = new Set(recent);
+  const syncCombatantStats = useCallback(
+    (battle: BattleState, myCombatantId: string | null) => {
+      if (!myCombatantId) return;
+      const me = battle.combatants.find((c) => c.id === myCombatantId);
+      if (!me) return;
+
+      const curSkills = me.stats?.skillsCast ?? 0;
+      const curBreaks = me.stats?.breaksTriggered ?? 0;
+      const myPoolSize = battle.poolsByCombatantId[myCombatantId]?.length ?? 13;
+
+      const prev = syncedBattleCountersRef.current.get(battle.id) ?? {
+        skillsCast: 0,
+        breaksTriggered: 0,
+      };
+      const skillsDelta = Math.max(0, curSkills - prev.skillsCast);
+      const breaksDelta = Math.max(0, curBreaks - prev.breaksTriggered);
+
+      if (skillsDelta === 0 && breaksDelta === 0) {
+        return;
+      }
+
+      syncedBattleCountersRef.current.set(battle.id, {
+        skillsCast: Math.max(prev.skillsCast, curSkills),
+        breaksTriggered: Math.max(prev.breaksTriggered, curBreaks),
+      });
+      if (syncedBattleCountersRef.current.size > 24) {
+        const firstKey = syncedBattleCountersRef.current.keys().next().value;
+        if (firstKey && firstKey !== battle.id) {
+          syncedBattleCountersRef.current.delete(firstKey);
+        }
       }
 
       applyStatsUpdate((s) => ({
         ...s,
-        skillsCast: s.skillsCast + 1,
+        skillsCast: s.skillsCast + skillsDelta,
+        totalBreaks: s.totalBreaks + breaksDelta,
+        maxPoolSize: Math.max(s.maxPoolSize, myPoolSize),
       }));
     },
     [applyStatsUpdate],
@@ -345,7 +371,7 @@ export function useAchievements(): AchievementsApi {
     equipTitle,
     equipPoolSkin,
     recordWordEvent,
-    recordSkillAnimation,
+    syncCombatantStats,
     recordBattleResult,
   };
 }

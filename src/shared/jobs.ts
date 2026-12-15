@@ -23,7 +23,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'warrior_slash',
         name: '破甲斬',
-        description: '消耗 3 能量斬擊目標，額外削減 1 層護盾。',
+        description: '消耗 3 能量斬擊目標，額外削減 1 層護盾並賦予 8 秒破防（承傷 +20%）。',
         targetType: 'single_enemy',
         energyCost: 3,
         powerMultiplier: 1.55,
@@ -43,7 +43,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'warrior_ultimate',
         name: '誓約劍氣斬',
-        description: '消耗 8 能量釋放奧義斬擊，對破防目標造成 2.2 倍毀滅重創！',
+        description: '消耗 8 能量釋放奧義斬擊並賦予 10 秒灼燒，對破防目標造成 2.2 倍毀滅重創！',
         targetType: 'single_enemy',
         energyCost: 8,
         powerMultiplier: 3.45,
@@ -86,7 +86,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'scholar_meteor',
         name: '真理隕星',
-        description: '消耗 9 能量召喚星辰轟炸，造成最高單發元素爆發傷害！',
+        description: '消耗 9 能量召喚星辰轟炸並賦予 10 秒灼燒，造成最高單發元素爆發傷害！',
         targetType: 'all_enemies',
         energyCost: 9,
         powerMultiplier: 3.85,
@@ -207,7 +207,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'thief_pilfer',
         name: '破甲毒刃',
-        description: '消耗 5 能量削盾 2 層並賦予 Boss 15 秒降攻，同時延緩行動條 20%！',
+        description: '消耗 5 能量削盾 2 層、賦予 15 秒降攻與 12 秒劇毒，同時延緩行動條 20%！',
         targetType: 'single_enemy',
         energyCost: 5,
         powerMultiplier: 1.85,
@@ -241,7 +241,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'bard_charge',
         name: '讚美詩',
-        description: '消耗 3 能量替其他隊友即時回復 +2 能量（單人模式則轉為音波打擊、自身回血與 12 秒增傷）！',
+        description: '消耗 3 能量替其他隊友即時回復 +2 能量（無其他存活隊友時轉為音波打擊、自身回血與 12 秒增傷）！',
         targetType: 'all_allies',
         energyCost: 3,
         powerMultiplier: 1.0,
@@ -406,6 +406,13 @@ export const STAGE_LIST: StageDefinition[] = [
   STAGES.ember_ruins,
   STAGES.astral_sanctum,
 ];
+
+/** Returns the next adventure chapter in sequence, or null if already on the final chapter */
+export function getNextStage(currentStageId: StageId): StageDefinition | null {
+  const idx = STAGE_LIST.findIndex((s) => s.id === currentStageId);
+  if (idx < 0 || idx >= STAGE_LIST.length - 1) return null;
+  return STAGE_LIST[idx + 1];
+}
 
 /**
  * Multi-dimensional Boss difficulty & HP scaling for 1–4 players:

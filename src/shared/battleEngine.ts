@@ -26,7 +26,10 @@ import type {
   BossIntent,
   Combatant,
   CombatantBattleStats,
+  CombatantRadarScores,
   CombatantRankingRow,
+  CombatantWordMix,
+  CreativeAwardTone,
   DictionarySettings,
   FloatingEvent,
   GameMode,
@@ -51,6 +54,14 @@ function createEmptyBattleStats(): CombatantBattleStats {
     skillsCast: 0,
     partySupportCount: 0,
     highestSingleHit: 0,
+    bibleWordsCount: 0,
+    idiomWordsCount: 0,
+    generalWordsCount: 0,
+    ultimatesCast: 0,
+    damageTaken: 0,
+    lastActionElapsedMs: 0,
+    longestIdleMs: 0,
+    landedKillingBlow: false,
   };
 }
 
@@ -65,8 +76,12 @@ function nextId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${uidSeq}`;
 }
 
+function getElapsedMs(battle: BattleState): number {
+  return Math.max(0, battle.durationMs - battle.timeRemainingMs);
+}
+
 function getElapsedSec(battle: BattleState): number {
-  return Math.max(0, Math.round((battle.durationMs - battle.timeRemainingMs) / 1000));
+  return Math.max(0, Math.round(getElapsedMs(battle) / 1000));
 }
 
 function formatBreakLabel(breakMs: number): string {
@@ -100,7 +115,7 @@ function createHeroCombatant(
   const job = JOBS[slot.jobId];
   const maxHp = Math.round(job.maxHp * (mode === 'pvp' ? 3.2 : 1.0));
   const shields = mode === 'pvp' ? 5 : 3;
-  const weaknesses = generateVocabularyWeaknesses(3, dictSettings);
+  const weaknesses = mode === 'pvp' ? [] : generateVocabularyWeaknesses(3, dictSettings);
   const revealedWeaknessIds = weaknesses.map((w) => w.id);
 
   return {
@@ -135,6 +150,12 @@ function createHeroCombatant(
       invincibleMs: 0,
       vulnMs: 0,
       shieldHp: 0,
+      poisonMs: 0,
+      poisonTickAccumMs: 0,
+      poisonDmgPerTick: 0,
+      burnMs: 0,
+      burnTickAccumMs: 0,
+      burnDmgPerTick: 0,
     },
     alive: true,
   };
@@ -189,6 +210,12 @@ function createBossCombatant(
       invincibleMs: 0,
       vulnMs: 0,
       shieldHp: 0,
+      poisonMs: 0,
+      poisonTickAccumMs: 0,
+      poisonDmgPerTick: 0,
+      burnMs: 0,
+      burnTickAccumMs: 0,
+      burnDmgPerTick: 0,
     },
     alive: true,
   };
@@ -226,13 +253,13 @@ export function createInitialBattleState(params: {
   const partySize = Math.max(1, heroes.length);
   const scaling = getBossPartyScaling(partySize);
   const bossUnit = boss[0];
-  const initialAtmosphere = mode === 'pvp' ? undefined : createInitialAtmosphere(stageId);
+  const initialAtmosphere = createInitialAtmosphere(stageId);
   const atmoIntro = initialAtmosphere
     ? ` 天象：【${TIME_OF_DAY_DEFS[initialAtmosphere.timeOfDay].name}】・【${WEATHER_DEFS[initialAtmosphere.weather].name}】`
     : '';
   const introText =
     mode === 'pvp'
-      ? `3 分鐘即時競技開始！連續打字集滿 0–10 能量、每詞解鎖 +1 注音，隨時施放技能對決！`
+      ? `3 分鐘即時競技開始！連續打字集滿 0–10 能量、每詞解鎖 +1 注音，隨時施放技能對決！${atmoIntro}`
       : `【${scaling.tierLabel}・${partySize}人】3 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！${atmoIntro}`;
 
   return {
@@ -541,9 +568,10 @@ export function submitHeroWord(
   if (isBibleAndIdiom) energyGain = 4;
   else if (isIdiom || isBible) energyGain = Math.max(energyGain, 3);
 
-  // 2. Check weakness hit against target (Boss in Solo/Co-op, selected enemy in PvP)
+  // 2. Check weakness hit against target (Boss in Solo/Co-op only; PvP has no weaknesses)
   const target = getDefaultEnemyTarget(battle, actor, params.targetId);
-  const hitWeaknesses = target ? getHitWeaknesses(word, target.weaknesses) : [];
+  const hitWeaknesses =
+    battle.mode === 'pvp' || !target ? [] : getHitWeaknesses(word, target.weaknesses);
   const hitWeakness = hitWeaknesses.length > 0;
 
   let passiveNote: string | undefined;
@@ -554,14 +582,17 @@ export function submitHeroWord(
     shieldsToBreak = isBibleAndIdiom || hitWeaknesses.length >= 2 ? 2 : 1;
   }
 
-  // 3. Apply Job word-charging passives (all integer)
+  // 3. Apply Job word-charging passives (all integer; PvP substitutes 3+ char / idiom / bible words for weakness triggers)
   const nextWordCount = actor.wordsSubmittedCount + 1;
+  const isPvpPowerWord = battle.mode === 'pvp' && (word.word.length >= 3 || isIdiom || isBible);
   let clericMiniHeal = false;
   let bardPartyCharge = false;
 
-  if (actor.jobId === 'warrior' && hitWeakness) {
+  if (actor.jobId === 'warrior' && (hitWeakness || isPvpPowerWord)) {
     shieldsToBreak += 1;
-    passiveNote = '誓約鐵衛：弱點追加破盾 +1';
+    passiveNote = isPvpPowerWord
+      ? '誓約鐵衛：長詞／成語／聖經破盾 +1'
+      : '誓約鐵衛：弱點追加破盾 +1';
   } else if (actor.jobId === 'scholar' && isIdiom) {
     energyGain += 2;
     passiveNote = '博學共鳴：四字成語額外能量 +2';
@@ -572,19 +603,24 @@ export function submitHeroWord(
   } else if (actor.jobId === 'hunter' && word.word.length >= 3) {
     energyGain += 1;
     passiveNote = '蒼林連擊：長詞額外能量 +1';
-  } else if (actor.jobId === 'thief' && hitWeakness) {
+  } else if (actor.jobId === 'thief' && (hitWeakness || isPvpPowerWord)) {
     energyGain += 1;
-    passiveNote = '暗影疾速：命中弱點額外能量 +1';
+    passiveNote = isPvpPowerWord
+      ? '暗影疾速：長詞／成語／聖經額外能量 +1'
+      : '暗影疾速：命中弱點額外能量 +1';
   } else if (actor.jobId === 'bard' && nextWordCount % 2 === 0) {
     bardPartyCharge = true;
     energyGain += 1;
     passiveNote = '拂曉餘韻：每 2 詞替全隊回復 +1 能量';
   }
 
-  // Scholar's 星圖增幅陣 buff: +1 extra energy on weakness words
-  if (actor.buffs.hasteMs > 0 && hitWeakness) {
+  // Scholar's 星圖增幅陣 buff: +1 extra energy on weakness words (or 3+ char / idiom / bible words in PvP)
+  if (actor.buffs.hasteMs > 0 && (hitWeakness || isPvpPowerWord)) {
     energyGain += 1;
-    passiveNote = passiveNote ? `${passiveNote}・星圖增幅 +1` : '星圖增幅陣：弱點詞額外能量 +1';
+    const hasteLabel = isPvpPowerWord
+      ? '星圖增幅陣：長詞／成語／聖經額外能量 +1'
+      : '星圖增幅陣：弱點詞額外能量 +1';
+    passiveNote = passiveNote ? `${passiveNote}・星圖增幅 +1` : hasteLabel;
   }
 
   // 4. Unlock +1 new Zhuyin symbol in this player's personal pool (no extra energy bonus when all 37 unlocked)
@@ -617,6 +653,7 @@ export function submitHeroWord(
   let triggeredBreak = false;
   let actualShieldsBroken = 0;
   let wordDamageDealt = 0;
+  let wordIsCrit = false;
   let blockedByInvincible = false;
   const floatingAdds: Omit<FloatingEvent, 'id' | 'timestamp'>[] = [];
   const elapsedSec = getElapsedSec(battle);
@@ -630,13 +667,16 @@ export function submitHeroWord(
       : word.word.length === 3
         ? 0.85
         : 0.65;
-  const atkBuffMult = actor.buffs.atkUpMs > 0 ? 1.3 : 1.0;
+  const atkBuffMult =
+    (actor.buffs.atkUpMs > 0 ? 1.3 : 1.0) * (actor.buffs.atkDownMs > 0 ? 0.72 : 1.0);
   const weakDmgMult = hitWeakness ? 1.2 : 1.0;
   const pvpWordMult = battle.mode === 'pvp' ? 0.8 : 1.0;
   const miniHealAmt = battle.mode === 'pvp' ? 16 : 24;
 
   let wordHealingTotal = 0;
   let wordSupportCount = 0;
+  let wordKilledEnemy = false;
+  const elapsedMs = getElapsedMs(battle);
 
   const combatants = battle.combatants.map((c) => {
     // Update actor resources
@@ -675,17 +715,27 @@ export function submitHeroWord(
     // Target basic word damage + weakness reveal & shield break
     if (target && c.id === target.id) {
       const breakDmgMult = c.isBroken ? (battle.mode === 'pvp' ? 1.35 : 1.6) : 1.0;
+      const critRoll =
+        isBibleAndIdiom ||
+        (c.isBroken && hitWeakness) ||
+        Math.random() < (hitWeakness ? 0.34 : 0.16);
+      const critDmgMult = critRoll ? 1.35 : 1.0;
       const rawWordDmg =
         actor.atk *
         wordLenMult *
         atkBuffMult *
         weakDmgMult *
         breakDmgMult *
+        critDmgMult *
         pvpWordMult *
         (0.95 + Math.random() * 0.1);
       const dmgRes = applyDamageWithShield(c, rawWordDmg);
       wordDamageDealt = dmgRes.hpDamage;
       blockedByInvincible = dmgRes.blockedByInvincible;
+      wordIsCrit = critRoll && !dmgRes.blockedByInvincible && dmgRes.hpDamage > 0;
+      if (c.alive && !dmgRes.nextAlive) {
+        wordKilledEnemy = true;
+      }
 
       const revealedSet = new Set(c.revealedWeaknessIds);
       if (hitWeakness) {
@@ -697,7 +747,7 @@ export function submitHeroWord(
       let nextBreakMs = c.breakRemainingMs;
       let nextAtb = c.atb;
 
-      if (hitWeakness && !c.isBroken && shieldsToBreak > 0 && dmgRes.nextAlive && !dmgRes.blockedByInvincible) {
+      if ((hitWeakness || shieldsToBreak > 0) && !c.isBroken && shieldsToBreak > 0 && dmgRes.nextAlive && !dmgRes.blockedByInvincible) {
         actualShieldsBroken = Math.min(c.shields, shieldsToBreak);
         nextShields = Math.max(0, c.shields - shieldsToBreak);
         if (nextShields === 0) {
@@ -708,6 +758,7 @@ export function submitHeroWord(
         }
       }
 
+      const prevTargetStats = c.stats ?? createEmptyBattleStats();
       return {
         ...c,
         hp: dmgRes.nextHp,
@@ -717,6 +768,10 @@ export function submitHeroWord(
         isBroken: nextBroken,
         breakRemainingMs: nextBreakMs,
         atb: nextAtb,
+        stats: {
+          ...prevTargetStats,
+          damageTaken: (prevTargetStats.damageTaken ?? 0) + dmgRes.hpDamage,
+        },
         buffs: {
           ...c.buffs,
           shieldHp: dmgRes.nextShieldHp,
@@ -755,6 +810,7 @@ export function submitHeroWord(
     if (c.id !== actor.id) return c;
     const prev = c.stats ?? createEmptyBattleStats();
     const isBestWord = !prev.bestWord || wordDamageDealt >= (prev.bestWordDamage ?? 0);
+    const gapMs = Math.max(0, elapsedMs - (prev.lastActionElapsedMs ?? 0));
     return {
       ...c,
       stats: {
@@ -768,6 +824,12 @@ export function submitHeroWord(
         highestSingleHit: Math.max(prev.highestSingleHit, wordDamageDealt),
         bestWord: isBestWord ? word.word : prev.bestWord,
         bestWordDamage: isBestWord ? wordDamageDealt : prev.bestWordDamage,
+        bibleWordsCount: (prev.bibleWordsCount ?? 0) + (word.category === 'bible' ? 1 : 0),
+        idiomWordsCount: (prev.idiomWordsCount ?? 0) + (word.category === 'idiom' ? 1 : 0),
+        generalWordsCount: (prev.generalWordsCount ?? 0) + (word.category === 'general' ? 1 : 0),
+        lastActionElapsedMs: elapsedMs,
+        longestIdleMs: Math.max(prev.longestIdleMs ?? 0, gapMs),
+        landedKillingBlow: Boolean(prev.landedKillingBlow || wordKilledEnemy),
       },
     };
   });
@@ -777,11 +839,11 @@ export function submitHeroWord(
       targetId: target.id,
       value: blockedByInvincible
         ? '聖城免疫!'
-        : `-${wordDamageDealt}${hitWeakness ? ' 弱點!' : ''}`,
-      tone: blockedByInvincible ? 'buff' : hitWeakness ? 'weak' : 'damage',
+        : `-${wordDamageDealt}${wordIsCrit ? ' 暴擊!' : hitWeakness ? ' 弱點!' : ''}`,
+      tone: blockedByInvincible ? 'buff' : wordIsCrit ? 'crit' : hitWeakness ? 'weak' : 'damage',
     });
 
-    if (hitWeakness) {
+    if (hitWeakness || actualShieldsBroken > 0 || triggeredBreak) {
       if (triggeredBreak) {
         floatingAdds.push({
           targetId: target.id,
@@ -821,6 +883,7 @@ export function submitHeroWord(
     category: word.category,
     message: logSummary,
     damage: wordDamageDealt,
+    isCrit: wordIsCrit,
     energyGain,
     unlockedSymbol,
     hitWeakness,
@@ -889,7 +952,8 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   if (actor.energy < skill.energyCost) return battle;
 
   const isUltimate = skill.energyCost >= 8;
-  const atkBuffMult = actor.buffs.atkUpMs > 0 ? 1.3 : 1.0;
+  const atkBuffMult =
+    (actor.buffs.atkUpMs > 0 ? 1.3 : 1.0) * (actor.buffs.atkDownMs > 0 ? 0.72 : 1.0);
 
   let combatants = battle.combatants.map((c) =>
     c.id === actor.id
@@ -905,6 +969,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   const floatingAdds: Omit<FloatingEvent, 'id' | 'timestamp'>[] = [];
   const targetIds: string[] = [];
   let triggeredBreak = false;
+  let skillIsCrit = false;
   let totalSkillDamage = 0;
   let maxSkillSingleHit = 0;
   let skillShieldsBroken = 0;
@@ -912,6 +977,8 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   let skillShieldGranted = 0;
   let skillSupportCount = 0;
   let extraBreaks = 0;
+  let skillKilledEnemy = false;
+  const elapsedMs = getElapsedMs(battle);
   const elapsedSec = getElapsedSec(battle);
   let logs = [...battle.logs];
 
@@ -940,41 +1007,93 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
               : 1.8
         : 1.0;
       const pvpSkillMult = battle.mode === 'pvp' ? 0.78 : 1.0;
+      const critRoll =
+        isUltimate ||
+        enemy.isBroken ||
+        skill.id === 'hunter_rain' ||
+        skill.id === 'thief_phantom' ||
+        Math.random() < 0.22;
+      const critSkillMult = critRoll && !enemy.isBroken ? 1.25 : 1.0;
       const rawDamage =
         actor.atk *
         skill.powerMultiplier *
         atkBuffMult *
         breakMult *
+        critSkillMult *
         pvpSkillMult *
         (0.95 + Math.random() * 0.1);
       const dmgRes = applyDamageWithShield(enemy, rawDamage);
       totalSkillDamage += dmgRes.hpDamage;
       maxSkillSingleHit = Math.max(maxSkillSingleHit, dmgRes.hpDamage);
+      const hitCrit = critRoll && !dmgRes.blockedByInvincible && dmgRes.hpDamage > 0;
+      if (hitCrit) skillIsCrit = true;
+      if (enemy.alive && !dmgRes.nextAlive) {
+        skillKilledEnemy = true;
+      }
 
       let nextShields = enemy.shields;
       let nextBroken = enemy.isBroken;
       let nextBreakMs = enemy.breakRemainingMs;
       let nextAtb = enemy.atb;
+      let nextEnemyEnergy = enemy.energy;
       let nextRevealed = enemy.revealedWeaknessIds;
       let nextAtkDownMs = enemy.buffs.atkDownMs;
       let nextVulnMs = enemy.buffs.vulnMs;
+      let nextPoisonMs = enemy.buffs.poisonMs ?? 0;
+      let nextPoisonDmg = enemy.buffs.poisonDmgPerTick ?? 0;
+      let nextBurnMs = enemy.buffs.burnMs ?? 0;
+      let nextBurnDmg = enemy.buffs.burnDmgPerTick ?? 0;
 
       if (skill.kind === 'analyze') {
         nextRevealed = enemy.weaknesses.map((w) => w.id);
         nextVulnMs = Math.max(nextVulnMs, 12_000);
         skillSupportCount += 1;
-        floatingAdds.push({ targetId: enemy.id, value: '弱點看破 +20%!', tone: 'buff' });
+        floatingAdds.push({ targetId: enemy.id, value: '破防看破 +20%!', tone: 'debuff' });
+      } else if (skill.id === 'warrior_slash' && !dmgRes.blockedByInvincible) {
+        nextVulnMs = Math.max(nextVulnMs, 8_000);
+        floatingAdds.push({ targetId: enemy.id, value: '破防!', tone: 'debuff' });
       }
 
       if (skill.id === 'hunter_snare') {
-        nextAtb = Math.max(0, nextAtb - 35);
+        if (battle.mode === 'pvp') {
+          if (!dmgRes.blockedByInvincible) {
+            nextEnemyEnergy = Math.max(0, nextEnemyEnergy - 2);
+            floatingAdds.push({ targetId: enemy.id, value: '能量奪取 -2!', tone: 'debuff' });
+          }
+        } else {
+          nextAtb = Math.max(0, nextAtb - 35);
+          floatingAdds.push({ targetId: enemy.id, value: '行動擊退!', tone: 'debuff' });
+        }
         skillSupportCount += 1;
-        floatingAdds.push({ targetId: enemy.id, value: '行動擊退!', tone: 'buff' });
       } else if (skill.id === 'thief_pilfer') {
-        nextAtb = Math.max(0, nextAtb - 20);
+        if (battle.mode === 'pvp') {
+          if (!dmgRes.blockedByInvincible) {
+            nextEnemyEnergy = Math.max(0, nextEnemyEnergy - 1);
+          }
+        } else {
+          nextAtb = Math.max(0, nextAtb - 20);
+        }
         nextAtkDownMs = Math.max(nextAtkDownMs, 15_000);
+        if (!dmgRes.blockedByInvincible && dmgRes.nextAlive) {
+          nextPoisonMs = Math.max(nextPoisonMs, 12_000);
+          nextPoisonDmg = Math.max(nextPoisonDmg, Math.max(18, Math.round(actor.atk * 0.55)));
+          floatingAdds.push({
+            targetId: enemy.id,
+            value: battle.mode === 'pvp' ? '劇毒＆降攻-1能!' : '劇毒＆降攻!',
+            tone: 'poison',
+          });
+        } else {
+          floatingAdds.push({ targetId: enemy.id, value: '降攻＆緩速', tone: 'debuff' });
+        }
         skillSupportCount += 1;
-        floatingAdds.push({ targetId: enemy.id, value: '降攻＆緩速', tone: 'buff' });
+      } else if (
+        (skill.id === 'warrior_ultimate' || skill.id === 'scholar_meteor') &&
+        !dmgRes.blockedByInvincible &&
+        dmgRes.nextAlive
+      ) {
+        nextBurnMs = Math.max(nextBurnMs, 10_000);
+        nextBurnDmg = Math.max(nextBurnDmg, Math.max(22, Math.round(actor.atk * 0.6)));
+        floatingAdds.push({ targetId: enemy.id, value: '灼燒!', tone: 'burn' });
       }
 
       if (!enemy.isBroken && totalBreakPower > 0 && dmgRes.nextAlive && !dmgRes.blockedByInvincible) {
@@ -990,33 +1109,48 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         }
       }
 
-      combatants = combatants.map((c) =>
-        c.id === enemy.id
-          ? {
-              ...c,
-              hp: dmgRes.nextHp,
-              alive: dmgRes.nextAlive,
-              shields: nextShields,
-              isBroken: nextBroken,
-              breakRemainingMs: nextBreakMs,
-              atb: nextAtb,
-              revealedWeaknessIds: nextRevealed,
-              buffs: {
-                ...c.buffs,
-                shieldHp: dmgRes.nextShieldHp,
-                atkDownMs: nextAtkDownMs,
-                vulnMs: nextVulnMs,
-              },
-            }
-          : c,
-      );
+      combatants = combatants.map((c) => {
+        if (c.id !== enemy.id) return c;
+        const prevEnemyStats = c.stats ?? createEmptyBattleStats();
+        return {
+          ...c,
+          hp: dmgRes.nextHp,
+          energy: nextEnemyEnergy,
+          alive: dmgRes.nextAlive,
+          shields: nextShields,
+          isBroken: nextBroken,
+          breakRemainingMs: nextBreakMs,
+          atb: nextAtb,
+          revealedWeaknessIds: nextRevealed,
+          stats: {
+            ...prevEnemyStats,
+            damageTaken: (prevEnemyStats.damageTaken ?? 0) + dmgRes.hpDamage,
+          },
+          buffs: {
+            ...c.buffs,
+            shieldHp: dmgRes.nextShieldHp,
+            atkDownMs: nextAtkDownMs,
+            vulnMs: nextVulnMs,
+            poisonMs: nextPoisonMs,
+            poisonDmgPerTick: nextPoisonDmg,
+            burnMs: nextBurnMs,
+            burnDmgPerTick: nextBurnDmg,
+          },
+        };
+      });
 
       floatingAdds.push({
         targetId: enemy.id,
         value: dmgRes.blockedByInvincible
           ? '聖城免疫!'
-          : `-${dmgRes.hpDamage}${enemy.isBroken ? ' BREAK!' : ''}`,
-        tone: dmgRes.blockedByInvincible ? 'buff' : enemy.isBroken ? 'break' : 'damage',
+          : `-${dmgRes.hpDamage}${enemy.isBroken ? ' BREAK!' : hitCrit ? ' 暴擊!' : ''}`,
+        tone: dmgRes.blockedByInvincible
+          ? 'buff'
+          : enemy.isBroken
+            ? 'break'
+            : hitCrit
+              ? 'crit'
+              : 'damage',
       });
       if (triggeredBreak) {
         floatingAdds.push({
@@ -1062,7 +1196,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         if (c.alive && c.team === actor.team) {
           const nextHp = Math.min(c.maxHp, c.hp + healVal);
           skillHealingTotal += Math.max(0, nextHp - c.hp);
-          floatingAdds.push({ targetId: c.id, value: `增傷 & +${healVal}`, tone: 'buff' });
+          floatingAdds.push({ targetId: c.id, value: `+${healVal} & 攻UP`, tone: 'heal' });
           return {
             ...c,
             hp: nextHp,
@@ -1116,7 +1250,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         floatingAdds.push({
           targetId: ally.id,
           value: `+${healVal} & 無敵${invincSec}s!`,
-          tone: 'buff',
+          tone: 'heal',
         });
       }
       skillSupportCount += Math.max(2, allies.length + 1);
@@ -1181,7 +1315,11 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       const dur = 15_000;
       for (const ally of allies) {
         targetIds.push(ally.id);
-        floatingAdds.push({ targetId: ally.id, value: '攻UP＆弱點+1能', tone: 'buff' });
+        floatingAdds.push({
+          targetId: ally.id,
+          value: battle.mode === 'pvp' ? '攻UP＆長詞+1能' : '攻UP＆弱點+1能',
+          tone: 'buff',
+        });
       }
       skillSupportCount += Math.max(1, allies.length);
       combatants = combatants.map((c) =>
@@ -1199,7 +1337,9 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
       logs = appendLog(
         logs,
         elapsedSec,
-        `${actor.name} 展開【${skill.name}】，全隊獲得 15 秒攻擊提升與弱點詞額外 +1 能量！`,
+        battle.mode === 'pvp'
+          ? `${actor.name} 展開【${skill.name}】，全隊獲得 15 秒攻擊提升與長詞／成語／聖經額外 +1 能量！`
+          : `${actor.name} 展開【${skill.name}】，全隊獲得 15 秒攻擊提升與弱點詞額外 +1 能量！`,
         'sky',
       );
     } else {
@@ -1306,6 +1446,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   combatants = combatants.map((c) => {
     if (c.id !== actor.id) return c;
     const prev = c.stats ?? createEmptyBattleStats();
+    const gapMs = Math.max(0, elapsedMs - (prev.lastActionElapsedMs ?? 0));
     return {
       ...c,
       stats: {
@@ -1316,8 +1457,12 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
         shieldsBroken: prev.shieldsBroken + skillShieldsBroken,
         breaksTriggered: prev.breaksTriggered + extraBreaks,
         skillsCast: prev.skillsCast + 1,
+        ultimatesCast: (prev.ultimatesCast ?? 0) + (isUltimate ? 1 : 0),
         partySupportCount: prev.partySupportCount + skillSupportCount,
         highestSingleHit: Math.max(prev.highestSingleHit, maxSkillSingleHit),
+        lastActionElapsedMs: elapsedMs,
+        longestIdleMs: Math.max(prev.longestIdleMs ?? 0, gapMs),
+        landedKillingBlow: Boolean(prev.landedKillingBlow || skillKilledEnemy),
       },
     };
   });
@@ -1331,6 +1476,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
     skillName: skill.name,
     isAoe: skill.targetType === 'all_enemies' || skill.targetType === 'all_allies',
     isUltimate,
+    isCrit: skillIsCrit,
     triggeredBreak,
     hitWeakness: false,
     timestamp: now,
@@ -1445,13 +1591,57 @@ function executeBossAtbAttack(battle: BattleState, boss: Combatant, now: number)
       tone: res.hpDamage > 0 ? 'damage' : 'buff',
     });
 
+    // Boss signature status afflictions (Poison, Burn, DEF Down)
+    let nextPoisonMs = c.buffs.poisonMs ?? 0;
+    let nextPoisonDmg = c.buffs.poisonDmgPerTick ?? 0;
+    let nextBurnMs = c.buffs.burnMs ?? 0;
+    let nextBurnDmg = c.buffs.burnDmgPerTick ?? 0;
+    let nextVulnMs = c.buffs.vulnMs;
+
+    if (!res.blockedByInvincible && res.nextAlive) {
+      if (
+        boss.monsterKey === 'forest_treant' &&
+        (intent.name.includes('孢子') || intent.name.includes('藤蔓'))
+      ) {
+        nextPoisonMs = Math.max(nextPoisonMs, 10_000);
+        nextPoisonDmg = Math.max(nextPoisonDmg, Math.max(10, Math.round(boss.atk * 0.28)));
+        floatingAdds.push({ targetId: c.id, value: '中毒!', tone: 'poison' });
+      } else if (
+        boss.monsterKey === 'ember_drake' &&
+        (intent.name.includes('熱浪') ||
+          intent.name.includes('龍息') ||
+          intent.name.includes('熔核') ||
+          intent.name.includes('烈焰'))
+      ) {
+        nextBurnMs = Math.max(nextBurnMs, 10_000);
+        nextBurnDmg = Math.max(nextBurnDmg, Math.max(12, Math.round(boss.atk * 0.32)));
+        floatingAdds.push({ targetId: c.id, value: '灼燒!', tone: 'burn' });
+      } else if (
+        boss.monsterKey === 'astral_archon' &&
+        (intent.name.includes('鎮壓') || intent.name.includes('裂解') || intent.name.includes('星雨'))
+      ) {
+        nextVulnMs = Math.max(nextVulnMs, 10_000);
+        floatingAdds.push({ targetId: c.id, value: '破防!', tone: 'debuff' });
+      }
+    }
+
+    const prevStats = c.stats ?? createEmptyBattleStats();
     return {
       ...c,
       hp: res.nextHp,
       alive: res.nextAlive,
+      stats: {
+        ...prevStats,
+        damageTaken: (prevStats.damageTaken ?? 0) + res.hpDamage,
+      },
       buffs: {
         ...c.buffs,
         shieldHp: res.nextShieldHp,
+        vulnMs: nextVulnMs,
+        poisonMs: nextPoisonMs,
+        poisonDmgPerTick: nextPoisonDmg,
+        burnMs: nextBurnMs,
+        burnDmgPerTick: nextBurnDmg,
       },
     };
   });
@@ -1520,10 +1710,72 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
 
   const stageBoss = STAGES[battle.stageId].boss;
 
+  const DOT_TICK_MS = 2_500;
+  let dotDamageOccurred = false;
+
   const combatants = battle.combatants.map((c) => {
     if (!c.alive) return c;
 
     const nextRedrawCd = Math.max(0, c.redrawCooldownMs - deltaMs);
+    const prevPoisonMs = c.buffs.poisonMs ?? 0;
+    const prevBurnMs = c.buffs.burnMs ?? 0;
+
+    let nextPoisonMs = Math.max(0, prevPoisonMs - deltaMs);
+    let nextPoisonAccum = prevPoisonMs > 0 ? (c.buffs.poisonTickAccumMs ?? 0) + deltaMs : 0;
+    let nextBurnMs = Math.max(0, prevBurnMs - deltaMs);
+    let nextBurnAccum = prevBurnMs > 0 ? (c.buffs.burnTickAccumMs ?? 0) + deltaMs : 0;
+
+    let curHp = c.hp;
+    let curAlive: boolean = c.alive;
+    let curShieldHp = c.buffs.shieldHp;
+    let dotTaken = 0;
+
+    // Periodic Poison DoT tick
+    if (prevPoisonMs > 0 && nextPoisonAccum >= DOT_TICK_MS && curAlive) {
+      nextPoisonAccum -= DOT_TICK_MS;
+      const dmgVal = Math.max(8, c.buffs.poisonDmgPerTick ?? 14);
+      if (c.buffs.invincibleMs > 0) {
+        floatingAdds.push({ targetId: c.id, value: '聖城免疫', tone: 'buff' });
+      } else {
+        const absorbed = Math.min(curShieldHp, dmgVal);
+        curShieldHp -= absorbed;
+        const hpDmg = Math.max(0, dmgVal - absorbed);
+        curHp = Math.max(0, curHp - hpDmg);
+        curAlive = curHp > 0;
+        dotTaken += hpDmg;
+        dotDamageOccurred = true;
+        floatingAdds.push({
+          targetId: c.id,
+          value: hpDmg > 0 ? `中毒 -${hpDmg}` : '毒傷格擋',
+          tone: 'poison',
+        });
+      }
+    }
+    if (nextPoisonMs === 0) nextPoisonAccum = 0;
+
+    // Periodic Burn DoT tick
+    if (prevBurnMs > 0 && nextBurnAccum >= DOT_TICK_MS && curAlive) {
+      nextBurnAccum -= DOT_TICK_MS;
+      const dmgVal = Math.max(10, c.buffs.burnDmgPerTick ?? 18);
+      if (c.buffs.invincibleMs > 0) {
+        floatingAdds.push({ targetId: c.id, value: '聖城免疫', tone: 'buff' });
+      } else {
+        const absorbed = Math.min(curShieldHp, dmgVal);
+        curShieldHp -= absorbed;
+        const hpDmg = Math.max(0, dmgVal - absorbed);
+        curHp = Math.max(0, curHp - hpDmg);
+        curAlive = curHp > 0;
+        dotTaken += hpDmg;
+        dotDamageOccurred = true;
+        floatingAdds.push({
+          targetId: c.id,
+          value: hpDmg > 0 ? `灼燒 -${hpDmg}` : '灼燒格擋',
+          tone: 'burn',
+        });
+      }
+    }
+    if (nextBurnMs === 0) nextBurnAccum = 0;
+
     const nextBuffs = {
       ...c.buffs,
       atkUpMs: Math.max(0, c.buffs.atkUpMs - deltaMs),
@@ -1532,7 +1784,33 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
       guardMs: Math.max(0, c.buffs.guardMs - deltaMs),
       invincibleMs: Math.max(0, c.buffs.invincibleMs - deltaMs),
       vulnMs: Math.max(0, c.buffs.vulnMs - deltaMs),
+      shieldHp: curShieldHp,
+      poisonMs: curAlive ? nextPoisonMs : 0,
+      poisonTickAccumMs: curAlive ? nextPoisonAccum : 0,
+      poisonDmgPerTick: nextPoisonMs > 0 ? (c.buffs.poisonDmgPerTick ?? 0) : 0,
+      burnMs: curAlive ? nextBurnMs : 0,
+      burnTickAccumMs: curAlive ? nextBurnAccum : 0,
+      burnDmgPerTick: nextBurnMs > 0 ? (c.buffs.burnDmgPerTick ?? 0) : 0,
     };
+
+    const nextStats =
+      dotTaken > 0
+        ? {
+            ...(c.stats ?? createEmptyBattleStats()),
+            damageTaken: (c.stats?.damageTaken ?? 0) + dotTaken,
+          }
+        : c.stats;
+
+    if (!curAlive) {
+      return {
+        ...c,
+        hp: 0,
+        alive: false,
+        redrawCooldownMs: nextRedrawCd,
+        stats: nextStats,
+        buffs: nextBuffs,
+      };
+    }
 
     // Handle BREAK stun countdown & recovery
     if (c.isBroken) {
@@ -1542,18 +1820,22 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
         logs = appendLog(logs, elapsedSec, `${c.name} 從破防中恢復並重鑄了護盾！`, 'neutral');
         return {
           ...c,
+          hp: curHp,
           isBroken: false,
           breakRemainingMs: 0,
           shields: c.maxShields,
           atb: c.isMonster ? Math.max(c.atb, getBossRecoveryAtb(battle.partySize)) : c.atb,
           redrawCooldownMs: nextRedrawCd,
+          stats: nextStats,
           buffs: nextBuffs,
         };
       }
       return {
         ...c,
+        hp: curHp,
         breakRemainingMs: nextBreakMs,
         redrawCooldownMs: nextRedrawCd,
+        stats: nextStats,
         buffs: nextBuffs,
       };
     }
@@ -1568,8 +1850,10 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
       const nextAtb = Math.min(100, c.atb + atbGain);
       const updated: Combatant = {
         ...c,
+        hp: curHp,
         atb: nextAtb,
         redrawCooldownMs: nextRedrawCd,
+        stats: nextStats,
         buffs: nextBuffs,
       };
       if (nextAtb >= 100) {
@@ -1580,7 +1864,9 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
 
     return {
       ...c,
+      hp: curHp,
       redrawCooldownMs: nextRedrawCd,
+      stats: nextStats,
       buffs: nextBuffs,
     };
   });
@@ -1588,18 +1874,22 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
   const phaseBanner =
     battle.phaseBanner && now - battle.phaseBanner.timestamp < 3600 ? battle.phaseBanner : null;
 
-  let nextAtmosphere = battle.atmosphere;
-  if (battle.mode !== 'pvp') {
-    const atmoTick = computeAtmosphereForElapsed(
-      battle.stageId,
-      battle.durationMs - nextTimeRemainingMs,
-      battle.bossPhase,
-      battle.atmosphere,
-    );
-    nextAtmosphere = atmoTick.state;
-    if ((atmoTick.timeChanged || atmoTick.weatherChanged) && atmoTick.state.lastTransitionText) {
-      logs = appendLog(logs, elapsedSec, `【天象更迭】${atmoTick.state.lastTransitionText}`, 'sky');
-    }
+  const elapsedMsAfterTick = battle.durationMs - nextTimeRemainingMs;
+  const effectivePhase: 1 | 2 =
+    battle.mode === 'pvp'
+      ? nextTimeRemainingMs <= 60_000
+        ? 2
+        : 1
+      : battle.bossPhase;
+  const atmoTick = computeAtmosphereForElapsed(
+    battle.stageId,
+    elapsedMsAfterTick,
+    effectivePhase,
+    battle.atmosphere,
+  );
+  const nextAtmosphere = atmoTick.state;
+  if ((atmoTick.timeChanged || atmoTick.weatherChanged) && atmoTick.state.lastTransitionText) {
+    logs = appendLog(logs, elapsedSec, `【天象更迭】${atmoTick.state.lastTransitionText}`, 'sky');
   }
 
   let nextBattle: BattleState = {
@@ -1615,7 +1905,12 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
         : battle.recentFloatingEvents.filter((e) => now - e.timestamp < 2000),
   };
 
-  if (bossToAttack) {
+  if (dotDamageOccurred) {
+    nextBattle = checkBossPhaseTransition(nextBattle, now);
+    nextBattle = evaluateBattleEnd(nextBattle);
+  }
+
+  if (bossToAttack && nextBattle.status === 'ongoing') {
     nextBattle = executeBossAtbAttack(nextBattle, bossToAttack, now);
   }
 
@@ -1825,8 +2120,99 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
   const mvpStats = mvpHero.stats ?? createEmptyBattleStats();
   const mvpDamageSharePct = Math.round((mvpStats.damageDealt / teamTotalDamage) * 100);
 
+  const elapsedMs = getElapsedMs(battle);
+  const elapsedSec = Math.max(1, Math.round(elapsedMs / 1000));
+
+  const getWordMix = (c: Combatant): CombatantWordMix => {
+    const s = c.stats ?? createEmptyBattleStats();
+    const g = s.generalWordsCount ?? 0;
+    const i = s.idiomWordsCount ?? 0;
+    const b = s.bibleWordsCount ?? 0;
+    if (g + i + b > 0 || c.wordsSubmittedCount === 0) {
+      return { general: g, idiom: i, bible: b };
+    }
+    // Fallback to castHistory if stats predate category tracking
+    let fg = 0;
+    let fi = 0;
+    let fb = 0;
+    for (const rec of battle.castHistory) {
+      if (rec.actorName !== c.name) continue;
+      if (rec.category === 'bible') fb += 1;
+      else if (rec.category === 'idiom') fi += 1;
+      else fg += 1;
+    }
+    return { general: fg, idiom: fi, bible: fb };
+  };
+
+  const getLongestIdleSec = (c: Combatant): number => {
+    const s = c.stats ?? createEmptyBattleStats();
+    const tailGap = Math.max(0, elapsedMs - (s.lastActionElapsedMs ?? 0));
+    const maxGapMs = Math.min(elapsedMs, Math.max(s.longestIdleMs ?? 0, tailGap));
+    return Math.round(maxGapMs / 1000);
+  };
+
+  // Compute match-wide maxima (with sensible benchmarks for solo / low-count rounds)
+  const isMultiHero = allHeroes.length > 1;
+  const maxDmg = Math.max(
+    isMultiHero ? 200 : 600,
+    ...allHeroes.map((h) => h.stats?.damageDealt ?? 0),
+  );
+  const maxBreak = Math.max(
+    3,
+    ...allHeroes.map((h) => (h.stats?.shieldsBroken ?? 0) + (h.stats?.breaksTriggered ?? 0) * 2),
+  );
+  const maxSustain = Math.max(
+    180,
+    ...allHeroes.map((h) => (h.stats?.healingDone ?? 0) + (h.stats?.shieldGranted ?? 0)),
+  );
+  const maxSupport = Math.max(
+    3,
+    ...allHeroes.map((h) => (h.stats?.partySupportCount ?? 0) + (h.stats?.skillsCast ?? 0) * 0.5),
+  );
+  const maxLexicon = Math.max(
+    6,
+    ...allHeroes.map((h) => h.wordsSubmittedCount),
+  );
+
+  const toRadar = (c: Combatant): CombatantRadarScores => {
+    const s = c.stats ?? createEmptyBattleStats();
+    const clampAxis = (raw: number, hasAny: boolean) => {
+      if (!hasAny) return 8;
+      return Math.max(16, Math.min(100, Math.round(raw * 100)));
+    };
+    const breakVal = s.shieldsBroken + s.breaksTriggered * 2 + s.weaknessHits * 0.35;
+    const sustainVal = s.healingDone + s.shieldGranted;
+    const supportVal = s.partySupportCount + s.skillsCast * 0.5;
+    return {
+      offense: clampAxis(s.damageDealt / maxDmg, s.damageDealt > 0),
+      breakControl: clampAxis(breakVal / maxBreak, breakVal > 0),
+      sustain: clampAxis(sustainVal / maxSustain, sustainVal > 0),
+      support: clampAxis(supportVal / maxSupport, supportVal > 0),
+      lexicon: clampAxis(c.wordsSubmittedCount / maxLexicon, c.wordsSubmittedCount > 0),
+    };
+  };
+
+  // Pre-compute match-wide leaders for creative awards (includes both humans & AI bots!)
+  const maxWordsInMatch = Math.max(0, ...allHeroes.map((h) => h.wordsSubmittedCount));
+  const maxSingleHitInMatch = Math.max(0, ...allHeroes.map((h) => h.stats?.highestSingleHit ?? 0));
+  const maxBreaksInMatch = Math.max(
+    0,
+    ...allHeroes.map((h) => (h.stats?.shieldsBroken ?? 0) + (h.stats?.breaksTriggered ?? 0) * 2),
+  );
+  const maxSustainInMatch = Math.max(
+    0,
+    ...allHeroes.map((h) => (h.stats?.healingDone ?? 0) + (h.stats?.shieldGranted ?? 0)),
+  );
+  const maxSupportInMatch = Math.max(0, ...allHeroes.map((h) => h.stats?.partySupportCount ?? 0));
+  const maxSkillsInMatch = Math.max(0, ...allHeroes.map((h) => h.stats?.skillsCast ?? 0));
+  const maxWeakHitsInMatch = Math.max(0, ...allHeroes.map((h) => h.stats?.weaknessHits ?? 0));
+  const maxDamageTakenInMatch = Math.max(0, ...allHeroes.map((h) => h.stats?.damageTaken ?? 0));
+  const maxBibleInMatch = Math.max(0, ...allHeroes.map((h) => getWordMix(h).bible));
+  const maxIdiomInMatch = Math.max(0, ...allHeroes.map((h) => getWordMix(h).idiom));
+  const minDmgInMatch = Math.min(...allHeroes.map((h) => h.stats?.damageDealt ?? 0));
+
   // Build rankings across all heroes (winning side sorted first in PvP, or entire party in Co-op/Solo)
-  const rankings: CombatantRankingRow[] = allHeroes
+  const baseRows = allHeroes
     .map((c) => {
       const s = c.stats ?? createEmptyBattleStats();
       const sc = scoreHero(c).total;
@@ -1837,6 +2223,7 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
           .reduce((sum, h) => sum + (h.stats?.damageDealt ?? 0), 0),
       );
       return {
+        combatant: c,
         combatantId: c.id,
         name: c.name,
         titleId: c.titleId,
@@ -1848,6 +2235,9 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
         damageSharePct: Math.round((s.damageDealt / sideTotalDmg) * 100),
         wordsSubmitted: c.wordsSubmittedCount,
         stats: s,
+        radar: toRadar(c),
+        wordMix: getWordMix(c),
+        longestIdleSec: getLongestIdleSec(c),
       };
     })
     .sort((a, b) => {
@@ -1857,46 +2247,308 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
       return b.mvpScore - a.mvpScore;
     });
 
+  // Assign a unique, witty creative/roast award to EVERY hero (including AI bots!)
+  const usedAwardTitles = new Set<string>();
+  const pickAward = (
+    row: (typeof baseRows)[number],
+  ): { title: string; quip: string; tone: CreativeAwardTone; tag: string } => {
+    const s = row.stats;
+    const c = row.combatant;
+    const sustain = s.healingDone + s.shieldGranted;
+    const breakScore = s.shieldsBroken + s.breaksTriggered * 2;
+    const idleSec = row.longestIdleSec;
+    const onWinningTeam = row.team === winningTeam;
+    const hpRatio = c.maxHp > 0 ? c.hp / c.maxHp : 0;
+
+    type Candidate = {
+      ok: boolean;
+      title: string;
+      quip: string;
+      tone: CreativeAwardTone;
+      tag: string;
+    };
+
+    const candidates: Candidate[] = [
+      // === 1. 幽默吐槽／揶揄（待機太久、輸出太少、躺分）===
+      {
+        ok: row.wordsSubmitted === 0 && s.damageDealt === 0 && sustain === 0,
+        title: '佛系鍵盤觀賞家',
+        quip: '0 詞 0 傷害全程靜心觀戰，靠心電感應幫隊友喊加油！',
+        tone: 'roast',
+        tag: '本場槽點',
+      },
+      {
+        ok: !row.isMvp && idleSec >= 32 && row.wordsSubmitted <= 2,
+        title: '場邊喝珍奶',
+        quip: `最長待機高達 ${idleSec} 秒只唸 ${row.wordsSubmitted} 詞，半糖微冰喝完了嗎？`,
+        tone: 'roast',
+        tag: '摸魚警告',
+      },
+      {
+        ok:
+          isMultiHero &&
+          !row.isMvp &&
+          onWinningTeam &&
+          row.damageSharePct <= 11 &&
+          sustain < 110 &&
+          s.partySupportCount < 2,
+        title: '躺分首席 VIP',
+        quip: `只佔全隊 ${row.damageSharePct}% 輸出照樣拿勝利，感謝大佬免費載一程！`,
+        tone: 'roast',
+        tag: '躺贏專家',
+      },
+      {
+        ok: !row.isMvp && idleSec >= 22 && elapsedSec >= 35,
+        title: '靈魂出竅中',
+        quip: `戰鬥中整整發呆 ${idleSec} 秒沒動作，剛剛是不是跑去倒水了？`,
+        tone: 'roast',
+        tag: '待機冠軍',
+      },
+      {
+        ok:
+          isMultiHero &&
+          !row.isMvp &&
+          s.damageDealt === minDmgInMatch &&
+          row.damageSharePct <= 18 &&
+          sustain < 120,
+        title: '溫柔刮痧師',
+        quip: `全場僅打出 ${s.damageDealt.toLocaleString()} 點輸出，幫敵人舒緩肩頸功德無量！`,
+        tone: 'roast',
+        tag: '刮痧大師',
+      },
+      {
+        ok: !row.isMvp && row.wordsSubmitted <= 3 && elapsedSec >= 45 && sustain < 120,
+        title: '慢活養生旅人',
+        quip: `${elapsedSec} 秒只吐出 ${row.wordsSubmitted} 個詞，打字就是要講究儀式感～`,
+        tone: 'roast',
+        tag: '佛系手速',
+      },
+      // === 2. 高光／爆笑實力稱號 ===
+      {
+        ok: row.isMvp && battle.mode !== 'pvp' && elapsedSec <= 75,
+        title: '光速打卡下班',
+        quip: `只花 ${elapsedSec} 秒就把 Boss 送下班，三分鐘限時根本用不到！`,
+        tone: 'gold',
+        tag: '速通狠人',
+      },
+      {
+        ok: isMultiHero && row.isMvp && row.damageSharePct >= 52,
+        title: '全場大腿王',
+        quip: `一人扛起 ${row.damageSharePct}% 團隊傷害，隊友請繫好安全帶！`,
+        tone: 'gold',
+        tag: '絕對核心',
+      },
+      {
+        ok: !onWinningTeam && battle.mode === 'pvp' && s.damageDealt > 0 && row.damageSharePct >= 50,
+        title: '惜敗孤勇者',
+        quip: `雖敗猶榮轟出 ${s.damageDealt.toLocaleString()} 傷害，已燃燒全部小宇宙！`,
+        tone: 'hype',
+        tag: '悲情英雄',
+      },
+      {
+        ok: row.wordsSubmitted === maxWordsInMatch && row.wordsSubmitted >= 6,
+        title: '注音機關槍',
+        quip: `狂飆 ${row.wordsSubmitted} 個詞彙，手速快到鍵盤都快冒煙了！`,
+        tone: 'hype',
+        tag: '手速怪獸',
+      },
+      {
+        ok: s.highestSingleHit === maxSingleHitInMatch && s.highestSingleHit >= 120,
+        title: '一字千金土豪',
+        quip: s.bestWord
+          ? `一招【${s.bestWord}】直轟 ${s.highestSingleHit.toLocaleString()} 傷害，字字都是重砲！`
+          : `單擊轟出 ${s.highestSingleHit.toLocaleString()} 點爆炸傷害！`,
+        tone: 'gold',
+        tag: '核彈單擊',
+      },
+      {
+        ok: row.wordMix.idiom === maxIdiomInMatch && row.wordMix.idiom >= 2,
+        title: '行走成語字典',
+        quip: `狂甩 ${row.wordMix.idiom} 句四字成語，國文老師看了都會感動落淚！`,
+        tone: 'funny',
+        tag: '國文滿分',
+      },
+      {
+        ok: row.wordMix.bible === maxBibleInMatch && row.wordMix.bible >= 2,
+        title: '聖經活頁本',
+        quip: `連詠 ${row.wordMix.bible} 個聖經金句，自帶教堂聖光背景音效！`,
+        tone: 'funny',
+        tag: '聖言滿滿',
+      },
+      {
+        ok: breakScore === maxBreaksInMatch && (s.breaksTriggered >= 1 || s.shieldsBroken >= 3),
+        title: '專業拆盾怪手',
+        quip: `狂拆 ${s.shieldsBroken} 層盾＋${s.breaksTriggered} 次 BREAK，護盾在你面前只是紙糊的！`,
+        tone: 'hype',
+        tag: '破防專家',
+      },
+      {
+        ok: sustain === maxSustainInMatch && sustain >= 120,
+        title: '行動加護病房',
+        quip: `奶量＋護盾狂灌 ${sustain.toLocaleString()} 點，隊友想倒都倒不了！`,
+        tone: 'hype',
+        tag: '不死後盾',
+      },
+      {
+        ok: Boolean(s.landedKillingBlow),
+        title: '精準尾刀怪',
+        quip: '前面辛苦大家慢慢磨血，最後致命尾刀我就不客氣收下囉！',
+        tone: 'funny',
+        tag: '尾刀達人',
+      },
+      {
+        ok: s.skillsCast === maxSkillsInMatch && s.skillsCast >= 3,
+        title: '大招放免錢',
+        quip: `連放 ${s.skillsCast} 次技能，能量條對你來說就是拿來瞬間花光的！`,
+        tone: 'funny',
+        tag: '技能狂魔',
+      },
+      {
+        ok: s.partySupportCount === maxSupportInMatch && s.partySupportCount >= 2,
+        title: '全隊啦啦隊長',
+        quip: `狂灑 ${s.partySupportCount} 次增幅支援，口號喊得比誰都大聲！`,
+        tone: 'funny',
+        tag: '氣氛擔當',
+      },
+      {
+        ok: s.weaknessHits === maxWeakHitsInMatch && s.weaknessHits >= 3,
+        title: '弱點狙擊老六',
+        quip: `精準戳中弱點 ${s.weaknessHits} 次，專挑 Boss 痛處打超沒禮貌！`,
+        tone: 'funny',
+        tag: '精準打擊',
+      },
+      {
+        ok: c.alive && hpRatio > 0 && hpRatio <= 0.28,
+        title: '絲血心臟大顆',
+        quip: `只剩 ${Math.round(hpRatio * 100)}% 血量硬撐到最後，血條剩一滴才叫操作！`,
+        tone: 'funny',
+        tag: '極限操作',
+      },
+      {
+        ok: c.alive && (s.damageTaken ?? 0) === 0 && elapsedSec >= 20,
+        title: '優雅零擦傷',
+        quip: '整場零傷無損走完，連衣角都沒弄髒就優雅下班！',
+        tone: 'funny',
+        tag: '完美閃避',
+      },
+      {
+        ok: (s.damageTaken ?? 0) === maxDamageTakenInMatch && (s.damageTaken ?? 0) >= 120,
+        title: '人肉沙包擔當',
+        quip: `硬扛了 ${(s.damageTaken ?? 0).toLocaleString()} 點傷害，敵人的拳頭全由我用臉接下！`,
+        tone: 'funny',
+        tag: '挨打王',
+      },
+      // === 3. 幽默保底稱號 ===
+      {
+        ok: row.isMvp,
+        title: '符文界卷王',
+        quip: `總貢獻 ${row.mvpScore.toLocaleString()} 分登頂全場，別人打怪你在考滿分！`,
+        tone: 'gold',
+        tag: '全場焦點',
+      },
+      {
+        ok: true,
+        title: '穩健打工仔',
+        quip: `不搶風頭穩定輸出 ${s.damageDealt.toLocaleString()} 點，隊伍最可靠的螺絲釘！`,
+        tone: 'funny',
+        tag: '勤奮旅人',
+      },
+      {
+        ok: true,
+        title: '低調實力派',
+        quip: `默默詠唱 ${row.wordsSubmitted} 詞配合隊友節奏，深藏功與名！`,
+        tone: 'funny',
+        tag: '可靠隊友',
+      },
+      {
+        ok: true,
+        title: '氣氛組副組長',
+        quip: '雖然數據不浮誇，但有你在場上隊伍就是特別安心！',
+        tone: 'funny',
+        tag: '歡樂隊友',
+      },
+    ];
+
+    // Pick first matching unused award title; if all used, fallback to first matching
+    const firstUnique = candidates.find((cand) => cand.ok && !usedAwardTitles.has(cand.title));
+    const chosen = firstUnique ?? candidates.find((cand) => cand.ok)!;
+    usedAwardTitles.add(chosen.title);
+    return {
+      title: chosen.title,
+      quip: chosen.quip,
+      tone: chosen.tone,
+      tag: chosen.tag,
+    };
+  };
+
+  const rankings: CombatantRankingRow[] = baseRows.map((row) => {
+    const award = pickAward(row);
+    return {
+      combatantId: row.combatantId,
+      name: row.name,
+      titleId: row.titleId,
+      jobId: row.jobId,
+      team: row.team,
+      isBot: row.isBot,
+      isMvp: row.isMvp,
+      mvpScore: row.mvpScore,
+      damageSharePct: row.damageSharePct,
+      wordsSubmitted: row.wordsSubmitted,
+      stats: row.stats,
+      radar: row.radar,
+      wordMix: row.wordMix,
+      longestIdleSec: row.longestIdleSec,
+      awardTitle: award.title,
+      awardQuip: award.quip,
+      awardTone: award.tone,
+      awardTag: award.tag,
+    };
+  });
+
   // Determine the most accurate MVP archetype badge & personalized explanation
   const { total, damageScore, sustainScore, breakScore, supportScore } = winner.score;
   const sustainRatio = total > 0 ? sustainScore / total : 0;
   const breakRatio = total > 0 ? breakScore / total : 0;
   const supportRatio = total > 0 ? supportScore / total : 0;
+  const mvpRow = rankings.find((r) => r.isMvp);
 
-  let mvpBadge = '全能符文主攻';
+  let mvpBadge = mvpRow?.awardTitle ?? '全場大腿王';
   let primaryReason = '';
 
   if (eligibleHeroes.length === 1) {
     const isPvpDuel = battle.mode === 'pvp';
     if (mvpStats.breaksTriggered >= 2 && breakRatio >= 0.25) {
-      mvpBadge = isPvpDuel ? '破盾決鬥王' : '破盾獨行者';
-      primaryReason = `獨自詠唱 ${mvpHero.wordsSubmittedCount} 個詞彙，累計打出 ${mvpStats.damageDealt.toLocaleString()} 點傷害並精準觸發 ${mvpStats.breaksTriggered} 次 BREAK 破防，完美主導${isPvpDuel ? '競技對決' : '單人討伐'}節奏！`;
+      mvpBadge = isPvpDuel ? '破盾決鬥王' : '專業拆盾獨行俠';
+      primaryReason = `獨自詠唱 ${mvpHero.wordsSubmittedCount} 個詞彙，累計打出 ${mvpStats.damageDealt.toLocaleString()} 點傷害並精準觸發 ${mvpStats.breaksTriggered} 次 BREAK 破防，把敵人護盾當紙撕！`;
     } else if (mvpStats.healingDone + mvpStats.shieldGranted >= 220) {
-      mvpBadge = '不屈獨行聖衛';
-      primaryReason = `攻守兼備，獨力造成 ${mvpStats.damageDealt.toLocaleString()} 點傷害並維持 ${(mvpStats.healingDone + mvpStats.shieldGranted).toLocaleString()} 點治療與護盾，穩健${isPvpDuel ? '拿下競技勝利' : '完成討伐'}！`;
+      mvpBadge = '不死獨行聖衛';
+      primaryReason = `能打又能奶，獨力造成 ${mvpStats.damageDealt.toLocaleString()} 點傷害外加 ${(mvpStats.healingDone + mvpStats.shieldGranted).toLocaleString()} 點治療與護盾，穩如泰山！`;
+    } else if (elapsedSec <= 75 && !isPvpDuel) {
+      mvpBadge = '光速打卡下班';
+      primaryReason = `只用 ${elapsedSec} 秒詠唱 ${mvpHero.wordsSubmittedCount} 詞就把首領光速放倒（最高單擊 ${mvpStats.highestSingleHit.toLocaleString()}），三分鐘限時根本多給的！`;
     } else {
-      mvpBadge = isPvpDuel ? '競技決鬥王牌' : '符文討伐王牌';
-      primaryReason = `單騎上陣詠唱 ${mvpHero.wordsSubmittedCount} 詞、施放 ${mvpStats.skillsCast} 次職業技能，以 ${mvpStats.damageDealt.toLocaleString()} 點總輸出（最高單擊 ${mvpStats.highestSingleHit.toLocaleString()}）漂亮${isPvpDuel ? '擊敗對手' : '擊倒首領'}！`;
+      mvpBadge = isPvpDuel ? '單挑鍵盤戰神' : '符文討伐王牌';
+      primaryReason = `單騎上陣詠唱 ${mvpHero.wordsSubmittedCount} 詞、施放 ${mvpStats.skillsCast} 次職業技能，以 ${mvpStats.damageDealt.toLocaleString()} 點總輸出漂亮${isPvpDuel ? '收服對手' : '擊倒首領'}！`;
     }
   } else if (sustainRatio >= 0.34 && mvpStats.healingDone + mvpStats.shieldGranted >= 160) {
-    mvpBadge = '聖光守護者';
+    mvpBadge = '行動加護病房';
     const healPart = mvpStats.healingDone > 0 ? `${mvpStats.healingDone.toLocaleString()} 點治療` : '';
     const shieldPart = mvpStats.shieldGranted > 0 ? `${mvpStats.shieldGranted.toLocaleString()} 點護盾` : '';
     const sustainText = [healPart, shieldPart].filter(Boolean).join('與 ');
     const extraContrib =
       mvpStats.damageDealt > 0
-        ? `同時貢獻 ${mvpStats.damageDealt.toLocaleString()} 點輸出`
+        ? `順手還打了 ${mvpStats.damageDealt.toLocaleString()} 點輸出`
         : `並發動 ${Math.max(1, mvpStats.partySupportCount)} 次關鍵隊伍援護`;
-    primaryReason = `以高達 ${sustainText}穩固全隊防線，${extraContrib}，是全隊屹立不倒的致勝支柱！`;
+    primaryReason = `瘋狂灌入 ${sustainText}把全隊血條鎖死，${extraContrib}，隊友想躺都躺不平！`;
   } else if (breakScore >= damageScore * 0.65 && (mvpStats.breaksTriggered >= 2 || mvpStats.shieldsBroken >= 5)) {
-    mvpBadge = '破盾主宰';
-    primaryReason = `累計擊碎 ${mvpStats.shieldsBroken} 層護盾並觸發 ${mvpStats.breaksTriggered} 次 BREAK 破防（命中 ${mvpStats.weaknessHits} 次弱點），替全隊撕開關鍵爆發輸出窗口！`;
+    mvpBadge = '專業拆盾怪手';
+    primaryReason = `累計擊碎 ${mvpStats.shieldsBroken} 層護盾並觸發 ${mvpStats.breaksTriggered} 次 BREAK 破防，直接把 Boss 敲到懷疑人生！`;
   } else if (supportRatio >= 0.28 && mvpStats.partySupportCount >= 3) {
-    mvpBadge = '戰術支援核心';
-    primaryReason = `發動 ${mvpStats.partySupportCount} 次全隊增幅與節奏支援，並兼顧 ${mvpStats.damageDealt.toLocaleString()} 點傷害輸出，全面帶動隊伍連攜獲勝！`;
+    mvpBadge = '王牌氣氛帶動王';
+    primaryReason = `狂灑 ${mvpStats.partySupportCount} 次全隊增幅支援，同時兼顧 ${mvpStats.damageDealt.toLocaleString()} 點輸出，讓全隊火力直接起飛！`;
   } else {
-    mvpBadge = mvpDamageSharePct >= 50 ? '核心輸出王牌' : '全能符文主攻';
-    primaryReason = `轟出全隊最高 ${mvpStats.damageDealt.toLocaleString()} 點傷害（佔陣營總輸出 ${mvpDamageSharePct}%），最高單擊達 ${mvpStats.highestSingleHit.toLocaleString()} 點，強勢帶領隊伍拿下勝利！`;
+    mvpBadge = mvpDamageSharePct >= 50 ? '全場超級大腿' : '符文界卷王';
+    primaryReason = `轟出全隊最高 ${mvpStats.damageDealt.toLocaleString()} 點傷害（佔陣營總輸出 ${mvpDamageSharePct}%），最高單擊達 ${mvpStats.highestSingleHit.toLocaleString()} 點，強勢帶隊躺贏！`;
   }
 
   const reasonHighlights: string[] = [];
@@ -1917,7 +2569,7 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
     );
   }
   if (mvpStats.bestWord) {
-    reasonHighlights.push(`代表詞彙【${mvpStats.bestWord}】`);
+    reasonHighlights.push(`代表神詞【${mvpStats.bestWord}】`);
   }
 
   return {

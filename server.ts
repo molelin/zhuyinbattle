@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { verifyWordLive } from './src/server/liveVerifier.ts';
+import { lookupZhuyinCandidates } from './src/server/zhuyinCandidates.ts';
 import { isValidTitleId, type TravelerTitleId } from './src/shared/achievements.ts';
 import {
   advanceBattleTick,
@@ -16,6 +17,7 @@ import {
   submitHeroWord,
   toggleBattlePause,
 } from './src/shared/battleEngine.ts';
+import { getNextStage } from './src/shared/jobs.ts';
 import type {
   BattleState,
   ClientWsMessage,
@@ -37,6 +39,40 @@ const TICK_MS = 250;
 
 const BOT_NAMES = ['電腦·亞瑟', '電腦·賽琳', '電腦·米迦勒', '電腦·羅賓', '電腦·蕾歐', '電腦·菲奧娜'];
 const ALL_JOBS: JobId[] = ['warrior', 'scholar', 'cleric', 'hunter', 'thief', 'bard'];
+
+/** Pick a job not already taken by another slot on the same team */
+function pickAvailableTeamJob(
+  slots: RoomSlot[],
+  team: RoomSlot['team'],
+  preferred?: JobId,
+  excludeSlotId?: string
+): JobId {
+  const taken = new Set(
+    slots
+      .filter((s) => s.team === team && s.id !== excludeSlotId)
+      .map((s) => s.jobId)
+  );
+  if (preferred && ALL_JOBS.includes(preferred) && !taken.has(preferred)) {
+    return preferred;
+  }
+  return ALL_JOBS.find((j) => !taken.has(j)) ?? preferred ?? 'warrior';
+}
+
+/** Ensure no two slots on the same team share a jobId (preserving earlier slots) */
+function dedupeTeamJobs(slots: RoomSlot[]) {
+  const usedByTeam: Record<RoomSlot['team'], Set<JobId>> = {
+    party: new Set(),
+    red: new Set(),
+    blue: new Set(),
+  };
+  for (const slot of slots) {
+    const teamSet = usedByTeam[slot.team];
+    if (teamSet.has(slot.jobId)) {
+      slot.jobId = ALL_JOBS.find((j) => !teamSet.has(j)) ?? slot.jobId;
+    }
+    teamSet.add(slot.jobId);
+  }
+}
 
 interface ClientSession {
   ws: WebSocket;
@@ -446,8 +482,7 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
     const team: RoomSlot['team'] =
       state.room.mode === 'pvp' ? (blueCount <= redCount ? 'blue' : 'red') : 'party';
 
-    const usedJobs = new Set(state.room.slots.map((s) => s.jobId));
-    const fallbackJob = ALL_JOBS.find((j) => !usedJobs.has(j)) ?? 'scholar';
+    const jobId = pickAvailableTeamJob(state.room.slots, team, msg.jobId);
 
     state.room.slots.push({
       id: `slot_${session.playerId}`,
@@ -455,7 +490,7 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
       name: session.name,
       titleId: session.titleId,
       isBot: false,
-      jobId: msg.jobId ?? fallbackJob,
+      jobId,
       team,
       ready: false,
       connected: true,
@@ -482,6 +517,16 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
   if (msg.type === 'room:select_job' && room.status === 'lobby') {
     const slot = room.slots.find((s) => s.playerId === session.playerId);
     if (slot) {
+      const takenBy = room.slots.find(
+        (s) => s.id !== slot.id && s.team === slot.team && s.jobId === msg.jobId
+      );
+      if (takenBy) {
+        sendJson(session.ws, {
+          type: 'server:error',
+          message: `「${takenBy.name}」已選擇此職業，同隊職業不可重複。`,
+        });
+        return;
+      }
       slot.jobId = msg.jobId;
       broadcastRoomState(room.code);
     }
@@ -493,7 +538,16 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
     if (slot) {
       const targetTeamCount = room.slots.filter((s) => s.team === msg.team).length;
       if (targetTeamCount < 2 || slot.team === msg.team) {
+        const teamChanged = slot.team !== msg.team;
         slot.team = msg.team;
+        if (teamChanged) {
+          const conflict = room.slots.find(
+            (s) => s.id !== slot.id && s.team === slot.team && s.jobId === slot.jobId
+          );
+          if (conflict) {
+            slot.jobId = pickAvailableTeamJob(room.slots, slot.team, undefined, slot.id);
+          }
+        }
         broadcastRoomState(room.code);
       } else {
         sendJson(session.ws, { type: 'server:error', message: '每一陣營最多 2 位角色。' });
@@ -526,6 +580,7 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
         ...s,
         team: msg.mode === 'pvp' ? (idx % 2 === 0 ? 'red' : 'blue') : 'party',
       }));
+      dedupeTeamJobs(room.slots);
     }
     broadcastRoomState(room.code);
     broadcastRoomList();
@@ -539,12 +594,6 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
       return;
     }
 
-    const usedJobs = new Set(room.slots.map((s) => s.jobId));
-    const jobId = msg.jobId ?? ALL_JOBS.find((j) => !usedJobs.has(j)) ?? 'cleric';
-    const usedNames = new Set(room.slots.map((s) => s.name));
-    const botName =
-      BOT_NAMES.find((n) => !usedNames.has(n)) ?? `電腦旅人 ${room.slots.length + 1}`;
-
     let team: RoomSlot['team'] = 'party';
     if (room.mode === 'pvp') {
       const redCount = room.slots.filter((s) => s.team === 'red').length;
@@ -556,6 +605,11 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
         team = blueCount <= redCount ? 'blue' : 'red';
       }
     }
+
+    const jobId = pickAvailableTeamJob(room.slots, team, msg.jobId);
+    const usedNames = new Set(room.slots.map((s) => s.name));
+    const botName =
+      BOT_NAMES.find((n) => !usedNames.has(n)) ?? `電腦旅人 ${room.slots.length + 1}`;
 
     room.slots.push({
       id: `bot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
@@ -570,6 +624,25 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
 
     broadcastRoomState(room.code);
     broadcastRoomList();
+    return;
+  }
+
+  if (msg.type === 'room:set_bot_job' && room.status === 'lobby') {
+    if (room.hostPlayerId !== session.playerId) return;
+    const slot = room.slots.find((s) => s.id === msg.slotId && s.isBot);
+    if (!slot || !ALL_JOBS.includes(msg.jobId)) return;
+    const takenBy = room.slots.find(
+      (s) => s.id !== slot.id && s.team === slot.team && s.jobId === msg.jobId
+    );
+    if (takenBy) {
+      sendJson(session.ws, {
+        type: 'server:error',
+        message: `「${takenBy.name}」已選擇此職業，同隊職業不可重複。`,
+      });
+      return;
+    }
+    slot.jobId = msg.jobId;
+    broadcastRoomState(room.code);
     return;
   }
 
@@ -612,10 +685,40 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
       return;
     }
 
+    dedupeTeamJobs(room.slots);
     room.status = 'battle';
     state.battle = createInitialBattleState({
       mode: room.mode,
       stageId: room.stageId,
+      dictSettings: room.dictSettings,
+      slots: room.slots,
+    });
+
+    broadcastRoomState(room.code);
+    broadcastRoomList();
+    broadcastBattleState(room.code);
+    startBattleTickLoop(room.code);
+    return;
+  }
+
+  if (msg.type === 'room:next_stage') {
+    if (room.hostPlayerId !== session.playerId) return;
+    if (room.mode !== 'coop' || !state.battle || state.battle.status !== 'victory') return;
+    const nextStage = getNextStage(room.stageId);
+    if (!nextStage) {
+      sendJson(session.ws, {
+        type: 'server:error',
+        message: '目前已經是最終章節，已全數通關！',
+      });
+      return;
+    }
+    stopBattleTickLoop(state);
+    room.stageId = nextStage.id;
+    dedupeTeamJobs(room.slots);
+    room.status = 'battle';
+    state.battle = createInitialBattleState({
+      mode: 'coop',
+      stageId: nextStage.id,
       dictSettings: room.dictSettings,
       slots: room.slots,
     });
@@ -792,6 +895,27 @@ async function startServer() {
         valid: false,
         errors: ['辭典與聖經即時核對服務暫時忙碌，請稍後再試。'],
       });
+    }
+  });
+
+  // Real-time Taiwan Traditional Chinese Zhuyin homophone word & single-char candidate API
+  app.post('/api/zhuyin-candidates', async (req, res) => {
+    try {
+      const body = req.body as {
+        syllables?: string[];
+        usedWords?: string[];
+        bossWeaknessSymbols?: string[];
+      };
+      const result = await lookupZhuyinCandidates({
+        syllables: Array.isArray(body.syllables) ? body.syllables : [],
+        usedWords: Array.isArray(body.usedWords) ? body.usedWords : [],
+        bossWeaknessSymbols: Array.isArray(body.bossWeaknessSymbols)
+          ? body.bossWeaknessSymbols
+          : [],
+      });
+      res.json(result);
+    } catch {
+      res.status(500).json({ words: [], chars: [], activeCharSyllable: null });
     }
   });
 

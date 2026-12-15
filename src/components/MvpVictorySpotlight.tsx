@@ -4,6 +4,7 @@ import { getTitleDef } from '../shared/achievements.ts';
 import { JOBS } from '../shared/jobs.ts';
 import type { BattleMvpSummary, BattleState } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
+import { MvpAnalyticsCharts } from './MvpAnalyticsCharts.tsx';
 import { HeroPixelSprite } from './PixelSprites.tsx';
 
 type MvpBadgeVariant = 'crown_ace' | 'sacred_aegis' | 'shatter_crest' | 'tactical_lyre';
@@ -161,9 +162,13 @@ const PIXEL_MVP_BADGES: Record<MvpBadgeVariant, PixelBadgeSpec> = {
 };
 
 function resolveBadgeVariant(mvpBadge: string): MvpBadgeVariant {
-  if (mvpBadge.includes('守護') || mvpBadge.includes('聖衛')) return 'sacred_aegis';
-  if (mvpBadge.includes('破盾')) return 'shatter_crest';
-  if (mvpBadge.includes('支援')) return 'tactical_lyre';
+  if (mvpBadge.includes('守護') || mvpBadge.includes('聖衛') || mvpBadge.includes('加護病房')) {
+    return 'sacred_aegis';
+  }
+  if (mvpBadge.includes('破盾') || mvpBadge.includes('拆盾')) return 'shatter_crest';
+  if (mvpBadge.includes('支援') || mvpBadge.includes('氣氛') || mvpBadge.includes('啦啦')) {
+    return 'tactical_lyre';
+  }
   return 'crown_ace';
 }
 
@@ -475,28 +480,34 @@ export function MvpVictorySpotlight({
                 />
               </div>
 
-              <div className="flex-1 min-w-0 space-y-1">
+              <div className="flex-1 min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <span style={{ color: badgeSpec.primaryHex }}>{modeLabel}</span>
-                    <span className="text-[#64748b]" aria-hidden="true">·</span>
-                    <span className="text-[#fef08a]">{mvpSummary.mvpBadge}</span>
-                  </div>
+                  <span className="font-bold tracking-wide" style={{ color: badgeSpec.primaryHex }}>
+                    {modeLabel}
+                  </span>
                   <div className="font-mono tabular-nums text-[11px] font-bold text-[#fde047]">
                     綜合貢獻 {mvpSummary.mvpScore.toLocaleString()} 分
                   </div>
                 </div>
 
+                {/* Large Hero MVP Creative Title */}
+                <div
+                  className="font-display text-xl sm:text-2xl font-black tracking-wide text-[#fef08a] leading-tight"
+                  style={{ textShadow: `0 0 14px ${badgeSpec.glowHex}` }}
+                >
+                  《{mvpSummary.mvpBadge}》
+                </div>
+
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   {mvpTitle && (
                     <span
-                      className="text-xs font-semibold"
+                      className="text-xs sm:text-sm font-bold"
                       style={{ color: mvpTitle.colorHex }}
                     >
-                      《{mvpTitle.name}》
+                      {mvpTitle.name}
                     </span>
                   )}
-                  <span className="font-display text-xl sm:text-2xl font-black text-[#f3efe6] truncate">
+                  <span className="font-display text-lg sm:text-xl font-black text-[#f3efe6] truncate">
                     {mvpSummary.name}
                   </span>
                   {isMeMvp && (
@@ -609,110 +620,13 @@ export function MvpVictorySpotlight({
         </div>
       </div>
 
-      {/* Multi-Hero Contribution Comparison Table */}
-      {mvpSummary.rankings.length > 1 && (
-        <div className="rounded-lg bg-[#0f131f] border border-[#273046] overflow-hidden">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-[#232b40] bg-[#131826]">
-            <span className="text-[11px] font-semibold text-[#e0b354]">
-              本場旅人戰績對照
-            </span>
-            <span className="text-[10px] text-[#94a3b8]">
-              依綜合貢獻分排序
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[11px] font-mono tabular-nums">
-              <thead>
-                <tr className="text-[#8e9ab0] border-b border-[#1f273a]">
-                  <th className="py-1.5 px-3 font-medium">旅人</th>
-                  <th className="py-1.5 px-2 text-right font-medium">傷害(佔比)</th>
-                  <th className="py-1.5 px-2 text-right font-medium">破盾/BREAK</th>
-                  <th className="py-1.5 px-2 text-right font-medium">治療/護盾</th>
-                  <th className="py-1.5 px-2 text-right font-medium">詞/技</th>
-                  <th className="py-1.5 px-3 text-right font-medium">貢獻分</th>
-                </tr>
-              </thead>
-              <tbody>
-                {mvpSummary.rankings.map((row, idx) => {
-                  const rowJob = row.jobId ? JOBS[row.jobId] : null;
-                  const rowSustain = row.stats.healingDone + row.stats.shieldGranted;
-                  const isMeRow = row.combatantId === myCombatantId;
-                  return (
-                    <tr
-                      key={row.combatantId}
-                      className={`border-b border-[#1b2233] last:border-b-0 ${
-                        row.isMvp ? 'bg-[#221c10]/85 text-[#f3efe6]' : 'text-[#cbd5e1]'
-                      }`}
-                    >
-                      <td className="py-2 px-3 font-sans">
-                        <div className="flex items-center gap-1.5 min-w-[125px]">
-                          {row.isMvp ? (
-                            <span
-                              className="shrink-0 drop-shadow-[0_0_5px_rgba(250,204,21,0.75)]"
-                              title={`MVP · ${mvpSummary.mvpBadge}`}
-                            >
-                              <PixelMvpEmblemSvg spec={badgeSpec} size={16} />
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-mono text-[#64748b] w-4 text-center shrink-0">
-                              {idx + 1}
-                            </span>
-                          )}
-                          <span className="font-semibold truncate max-w-[110px]">
-                            {row.name}
-                          </span>
-                          {isMeRow && (
-                            <span className="text-[10px] text-[#fde047] font-bold">
-                              (你)
-                            </span>
-                          )}
-                          {rowJob && (
-                            <span
-                              className="text-[10px] shrink-0"
-                              style={{ color: rowJob.accentHex }}
-                            >
-                              {rowJob.name}
-                            </span>
-                          )}
-                          {battle.mode === 'pvp' && (
-                            <span
-                              className={`text-[10px] font-bold shrink-0 ${
-                                row.team === 'red' ? 'text-[#fb7185]' : 'text-[#38bdf8]'
-                              }`}
-                            >
-                              {row.team === 'red' ? '紅' : '藍'}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-2 px-2 text-right whitespace-nowrap">
-                        <span className="text-[#fb7185] font-semibold">
-                          {row.stats.damageDealt.toLocaleString()}
-                        </span>
-                        <span className="text-[#8e9ab0] ml-1">
-                          ({row.damageSharePct}%)
-                        </span>
-                      </td>
-                      <td className="py-2 px-2 text-right whitespace-nowrap text-[#facc15]">
-                        {row.stats.shieldsBroken}/{row.stats.breaksTriggered}
-                      </td>
-                      <td className="py-2 px-2 text-right whitespace-nowrap text-[#34d399]">
-                        {rowSustain > 0 ? rowSustain.toLocaleString() : '—'}
-                      </td>
-                      <td className="py-2 px-2 text-right whitespace-nowrap text-[#7dd3fc]">
-                        {row.wordsSubmitted}/{row.stats.skillsCast}
-                      </td>
-                      <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-[#fde047]">
-                        {row.mvpScore.toLocaleString()}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {/* ANIMATED CHARTS (RADAR + WORD MIX DONUT + CONTRIBUTION BARS) & CREATIVE AWARDS WALL */}
+      <MvpAnalyticsCharts
+        mvpSummary={mvpSummary}
+        battle={battle}
+        myCombatantId={myCombatantId}
+        replayKey={replayKey}
+      />
     </div>
   );
 }

@@ -145,6 +145,14 @@ class RetroSoundEngine {
     });
     this.tone(1760, 0.28, 'sine', 0.06, 0.27);
   }
+
+  public playMaxEnergy() {
+    const notes = [659.25, 880, 1046.5, 1318.51];
+    notes.forEach((n, i) => {
+      this.tone(n, i === notes.length - 1 ? 0.32 : 0.12, 'triangle', 0.1, i * 0.055);
+    });
+    this.tone(1975.53, 0.28, 'sine', 0.06, 0.18);
+  }
 }
 
 export const sound = new RetroSoundEngine();

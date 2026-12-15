@@ -1,12 +1,74 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { JOBS } from '../shared/jobs.ts';
 import type { ActionAnimation, Combatant, JobId, StageId, WordSubmitFeedback } from '../shared/types.ts';
+import { preloadChromaKeyedCombatVfx } from '../utils/chromaKeyVfx.ts';
+import { ChromaCombatVfxImg } from './HitReactionEffects.tsx';
+
+/**
+ * Automatically discover any uploaded PNG / WebP / JPG VFX assets in /src/assets/vfx/.
+ * Supports:
+ * - Basic attacks (6): basic_warrior, basic_scholar, basic_cleric, basic_hunter, basic_thief, basic_bard
+ * - Hero ultimates (6): ult_warrior, ult_scholar, ult_cleric, ult_hunter, ult_thief, ult_bard
+ * - Boss skills (6): boss_treant_single, boss_treant_aoe, boss_drake_single, boss_drake_aoe, boss_archon_single, boss_archon_aoe
+ */
+const VFX_MODULES = import.meta.glob('../assets/vfx/*.{png,webp,jpg,jpeg}', {
+  eager: true,
+  import: 'default',
+}) as Record<string, string>;
+
+const VFX_ASSET_MAP: Record<string, string> = {};
+for (const [path, url] of Object.entries(VFX_MODULES)) {
+  const filename = path.split('/').pop() ?? '';
+  const stem = filename.replace(/\.[^.]+$/, '');
+  if (stem && url) {
+    VFX_ASSET_MAP[stem] = url;
+  }
+}
+
+function resolveVfxAsset(stem: string): string | undefined {
+  return VFX_ASSET_MAP[stem];
+}
+
+let vfxPreloaded = false;
+function preloadVfxAssets(): void {
+  if (vfxPreloaded || typeof window === 'undefined') return;
+  vfxPreloaded = true;
+  for (const url of Object.values(VFX_ASSET_MAP)) {
+    const img = new Image();
+    img.src = url;
+  }
+}
+
+function VfxSpriteImg({
+  src,
+  className = '',
+  style,
+  onError,
+}: {
+  src: string;
+  className?: string;
+  style?: CSSProperties;
+  onError?: () => void;
+}) {
+  return (
+    <img
+      src={src}
+      alt=""
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={onError}
+      className={`pixel-art object-contain select-none pointer-events-none ${className}`}
+      style={style}
+    />
+  );
+}
 
 export interface ActiveWordVfx {
   id: string;
   word: string;
   actorJobId?: JobId;
   direction: 'right' | 'left';
+  isCrit: boolean;
   hitWeakness: boolean;
   triggeredBreak: boolean;
   isBible: boolean;
@@ -25,6 +87,7 @@ export interface ActiveSkillVfx {
   skillName: string;
   isAoe: boolean;
   isUltimate: boolean;
+  isCrit: boolean;
   triggeredBreak: boolean;
   isSupport: boolean;
 }
@@ -93,6 +156,7 @@ export function deriveSkillVfx(
     skillName: anim.skillName,
     isAoe: Boolean(anim.isAoe),
     isUltimate: Boolean(anim.isUltimate),
+    isCrit: Boolean(anim.isCrit),
     triggeredBreak: anim.triggeredBreak,
     isSupport,
   };
@@ -109,6 +173,7 @@ export function deriveWordVfx(
     word: ev.word,
     actorJobId: actor?.jobId,
     direction,
+    isCrit: Boolean(ev.isCrit),
     hitWeakness: ev.hitWeakness,
     triggeredBreak: ev.triggeredBreak,
     isBible: ev.category === 'bible' || Boolean(ev.isBibleAndIdiom),
@@ -156,7 +221,23 @@ function ParticleBurst({
  * Job-specific Basic Word Attack (普攻) Projectile Graphic
  */
 function BasicAttackProjectile({ jobId, direction }: { jobId?: JobId; direction: 'right' | 'left' }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const flip = direction === 'left' ? '-scale-x-100' : '';
+  const customSrc = jobId ? resolveVfxAsset(`basic_${jobId}`) : undefined;
+
+  if (customSrc && !imgFailed) {
+    const jobAccent = jobId ? JOBS[jobId].accentHex : '#facc15';
+    return (
+      <VfxSpriteImg
+        src={customSrc}
+        onError={() => setImgFailed(true)}
+        className={`w-24 h-16 sm:w-28 sm:h-20 ${flip}`}
+        style={{
+          filter: `drop-shadow(0 0 12px ${jobAccent}cc)`,
+        }}
+      />
+    );
+  }
 
   if (jobId === 'warrior') {
     // Blazing crimson-gold crescent sword wave
@@ -240,11 +321,31 @@ function BasicAttackProjectile({ jobId, direction }: { jobId?: JobId; direction:
  * Render distinct Boss Attack VFX for each of the 3 Boss species (Single & AoE)
  */
 function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const key = vfx.actorMonsterKey ?? 'forest_treant';
 
   // 1. 苔蘚古樹王 (Ancient Forest Treant)
   if (key === 'forest_treant') {
     if (vfx.isAoe) {
+      const customSrc = resolveVfxAsset('boss_treant_aoe');
+      if (customSrc && !imgFailed) {
+        return (
+          <>
+            <div className="absolute inset-0 bg-[#4d7c0f]/18" />
+            <div className="absolute inset-y-4 left-[4%] right-[16%] flex items-center justify-center animate-spore-swirl">
+              <VfxSpriteImg
+                src={customSrc}
+                onError={() => setImgFailed(true)}
+                className="w-[340px] sm:w-[460px] max-h-[260px]"
+                style={{ filter: 'drop-shadow(0 0 22px rgba(163,230,53,0.75))' }}
+              />
+            </div>
+            <div className="absolute left-[22%] top-1/2 -translate-y-1/2">
+              <ParticleBurst color="#84cc16" count={10} goldMix={false} />
+            </div>
+          </>
+        );
+      }
       // Toxic Spore Storm & Leaf Cyclone sweeping right -> left across party
       return (
         <>
@@ -274,6 +375,26 @@ function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
       );
     }
     // Single target: Erupting Thorned Giant Roots slamming upward under hero
+    const customSingle = resolveVfxAsset('boss_treant_single');
+    if (customSingle && !imgFailed) {
+      return (
+        <>
+          <div className="absolute inset-0 bg-[#365314]/15" />
+          <div className="absolute bottom-[6%] left-[10%] animate-vine-erupt">
+            <VfxSpriteImg
+              src={customSingle}
+              onError={() => setImgFailed(true)}
+              className="w-56 h-56 sm:w-68 sm:h-68"
+              style={{ filter: 'drop-shadow(0 0 20px rgba(163,230,53,0.72))' }}
+            />
+          </div>
+          <div className="absolute left-[22%] top-[54%] -translate-y-1/2">
+            <div className="w-32 h-32 rounded-full border-4 border-[#a3e635] animate-shockwave" />
+            <ParticleBurst color="#a3e635" count={8} />
+          </div>
+        </>
+      );
+    }
     return (
       <>
         <div className="absolute inset-0 bg-[#365314]/15" />
@@ -308,6 +429,26 @@ function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
   // 2. 熾焰石像龍 (Ember Stone Drake)
   if (key === 'ember_drake') {
     if (vfx.isAoe) {
+      const customAoe = resolveVfxAsset('boss_drake_aoe');
+      if (customAoe && !imgFailed) {
+        return (
+          <>
+            <div className="absolute inset-0 bg-[#dc2626]/20" />
+            <div className="absolute top-[46%] left-[4%] right-[20%] -translate-y-1/2 origin-right animate-dragon-breath flex items-center justify-center">
+              <VfxSpriteImg
+                src={customAoe}
+                onError={() => setImgFailed(true)}
+                className="w-full max-w-[560px] max-h-[240px]"
+                style={{ filter: 'drop-shadow(0 0 28px rgba(249,115,22,0.85))' }}
+              />
+            </div>
+            <div className="absolute left-[20%] top-[48%] -translate-y-1/2">
+              <div className="w-40 h-40 rounded-full border-4 border-[#fb923c] animate-shockwave" />
+              <ParticleBurst color="#f97316" count={12} />
+            </div>
+          </>
+        );
+      }
       // Sweeping Inferno Dragon Breath beam blasting from right to left across party
       return (
         <>
@@ -325,6 +466,26 @@ function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
       );
     }
     // Single target: Blazing 3-claw volcanic rending slashes + magma burst
+    const customSingle = resolveVfxAsset('boss_drake_single');
+    if (customSingle && !imgFailed) {
+      return (
+        <>
+          <div className="absolute inset-0 bg-[#991b1b]/18" />
+          <div className="absolute left-[12%] top-1/2 -translate-y-1/2">
+            <div className="animate-slash-sweep">
+              <VfxSpriteImg
+                src={customSingle}
+                onError={() => setImgFailed(true)}
+                className="w-56 h-56 sm:w-64 sm:h-64"
+                style={{ filter: 'drop-shadow(0 0 22px rgba(239,68,68,0.85))' }}
+              />
+            </div>
+            <div className="absolute inset-6 rounded-full border-4 border-[#fb923c] animate-shockwave" />
+            <ParticleBurst color="#ef4444" count={10} />
+          </div>
+        </>
+      );
+    }
     return (
       <>
         <div className="absolute inset-0 bg-[#991b1b]/18" />
@@ -345,6 +506,26 @@ function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
 
   // 3. 星界律法巨像 (Astral Archon)
   if (vfx.isAoe) {
+    const customAoe = resolveVfxAsset('boss_archon_aoe');
+    if (customAoe && !imgFailed) {
+      return (
+        <>
+          <div className="absolute inset-0 bg-[#4c1d95]/20" />
+          <div className="absolute inset-y-2 left-[4%] right-[16%] flex items-center justify-center animate-meteor-drop">
+            <VfxSpriteImg
+              src={customAoe}
+              onError={() => setImgFailed(true)}
+              className="w-[360px] sm:w-[480px] max-h-[280px]"
+              style={{ filter: 'drop-shadow(0 0 26px rgba(192,132,252,0.85))' }}
+            />
+          </div>
+          <div className="absolute left-[22%] top-1/2 -translate-y-1/2">
+            <div className="w-44 h-44 rounded-full border-4 border-[#c084fc] animate-shockwave" />
+            <ParticleBurst color="#a855f7" count={12} />
+          </div>
+        </>
+      );
+    }
     // Astral Judgment Starfall & Void Shockwaves
     return (
       <>
@@ -375,6 +556,26 @@ function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
   }
 
   // Astral Archon Single Target: Piercing Indigo-Cyan Judgment Laser
+  const customArchonSingle = resolveVfxAsset('boss_archon_single');
+  if (customArchonSingle && !imgFailed) {
+    return (
+      <>
+        <div className="absolute inset-0 bg-[#1e1b4b]/22" />
+        <div className="absolute top-1/2 left-[6%] right-[20%] -translate-y-1/2 origin-right animate-astral-beam flex items-center justify-center">
+          <VfxSpriteImg
+            src={customArchonSingle}
+            onError={() => setImgFailed(true)}
+            className="w-full max-w-[540px] max-h-[200px]"
+            style={{ filter: 'drop-shadow(0 0 26px rgba(56,189,248,0.88))' }}
+          />
+        </div>
+        <div className="absolute left-[18%] top-1/2 -translate-y-1/2">
+          <div className="w-36 h-36 rounded-full border-4 border-[#38bdf8] animate-shockwave" />
+          <ParticleBurst color="#38bdf8" count={10} />
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <div className="absolute inset-0 bg-[#1e1b4b]/22" />
@@ -395,6 +596,7 @@ function BossAttackVfx({ vfx }: { vfx: ActiveSkillVfx }) {
  * Render all 18 bespoke Job Skill VFX (6 Jobs × 3 Skills each)
  */
 function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const targetSideClass = vfx.direction === 'right' ? 'right-[14%]' : 'left-[14%]';
   const allySideClass = vfx.direction === 'right' ? 'left-[6%]' : 'right-[6%]';
   const flipArrow = vfx.direction === 'left' ? '-scale-x-100' : '';
@@ -429,6 +631,23 @@ function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
     }
 
     if (sid === 'warrior_ultimate' || vfx.isUltimate) {
+      const customUlt = resolveVfxAsset('ult_warrior');
+      if (customUlt && !imgFailed) {
+        return (
+          <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass}`}>
+            <div className="animate-slash-sweep">
+              <VfxSpriteImg
+                src={customUlt}
+                onError={() => setImgFailed(true)}
+                className={`w-64 h-64 sm:w-80 sm:h-80 ${flipArrow}`}
+                style={{ filter: 'drop-shadow(0 0 28px rgba(250,204,21,0.9))' }}
+              />
+            </div>
+            <div className="absolute inset-6 rounded-full border-[5px] border-[#facc15] animate-shockwave" />
+            <ParticleBurst color="#dc5b4b" count={12} />
+          </div>
+        );
+      }
       // 誓約劍氣斬: Triple colossal crimson-gold slashes + ascending holy blade pillar + 12 jets
       return (
         <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass}`}>
@@ -513,6 +732,23 @@ function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
     }
 
     // 真理隕星 (Ultimate): Triple Astral Meteors streaking diagonally onto target!
+    const customScholarUlt = resolveVfxAsset('ult_scholar');
+    if (customScholarUlt && !imgFailed) {
+      return (
+        <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass} ${flipArrow}`}>
+          <div className="animate-meteor-drop">
+            <VfxSpriteImg
+              src={customScholarUlt}
+              onError={() => setImgFailed(true)}
+              className="w-64 h-64 sm:w-80 sm:h-80"
+              style={{ filter: 'drop-shadow(0 0 28px rgba(56,189,248,0.9))' }}
+            />
+          </div>
+          <div className="absolute inset-4 rounded-full border-[5px] border-[#38bdf8] animate-shockwave" />
+          <ParticleBurst color="#38bdf8" count={12} />
+        </div>
+      );
+    }
     return (
       <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass} ${flipArrow}`}>
         {[
@@ -546,6 +782,24 @@ function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
   // ==================== 3. CLERIC ====================
   if (vfx.actorJobId === 'cleric') {
     if (sid === 'cleric_aegis') {
+      const customClericUlt = resolveVfxAsset('ult_cleric');
+      if (customClericUlt && !imgFailed) {
+        return (
+          <div className={`absolute inset-y-2 ${allySideClass} w-[48%] flex items-end justify-center`}>
+            <div className="animate-dome-sanctuary">
+              <VfxSpriteImg
+                src={customClericUlt}
+                onError={() => setImgFailed(true)}
+                className="w-72 h-64 sm:w-96 sm:h-72"
+                style={{ filter: 'drop-shadow(0 0 32px rgba(250,204,21,0.88))' }}
+              />
+            </div>
+            <div className="absolute inset-0">
+              <ParticleBurst color="#facc15" count={12} />
+            </div>
+          </div>
+        );
+      }
       // 遙遠的聖城 (20s Full-Party Invincibility!): Golden Sanctuary Dome + 5 Ascending Dawn Pillars!
       return (
         <div className={`absolute inset-y-2 ${allySideClass} w-[46%] flex items-end justify-center`}>
@@ -601,6 +855,23 @@ function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
   // ==================== 4. HUNTER ====================
   if (vfx.actorJobId === 'hunter') {
     if (sid === 'hunter_rain' || vfx.isUltimate) {
+      const customHunterUlt = resolveVfxAsset('ult_hunter');
+      if (customHunterUlt && !imgFailed) {
+        return (
+          <div className={`absolute inset-y-0 ${targetSideClass} w-72 flex items-center justify-center ${flipArrow}`}>
+            <div className="animate-meteor-drop">
+              <VfxSpriteImg
+                src={customHunterUlt}
+                onError={() => setImgFailed(true)}
+                className="w-64 h-64 sm:w-80 sm:h-80"
+                style={{ filter: 'drop-shadow(0 0 26px rgba(52,211,153,0.88))' }}
+              />
+            </div>
+            <div className="absolute w-44 h-44 rounded-full border-4 border-[#34d399] animate-shockwave" />
+            <ParticleBurst color="#3fb984" count={12} />
+          </div>
+        );
+      }
       // 星雨五連箭: Diagonal starlight arrow rain pouring from upper sky onto target!
       return (
         <div className={`absolute inset-y-0 ${targetSideClass} w-64 flex items-center justify-center ${flipArrow}`}>
@@ -653,6 +924,23 @@ function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
   // ==================== 5. THIEF ====================
   if (vfx.actorJobId === 'thief') {
     if (sid === 'thief_phantom' || vfx.isUltimate) {
+      const customThiefUlt = resolveVfxAsset('ult_thief');
+      if (customThiefUlt && !imgFailed) {
+        return (
+          <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass}`}>
+            <div className="animate-slash-sweep">
+              <VfxSpriteImg
+                src={customThiefUlt}
+                onError={() => setImgFailed(true)}
+                className={`w-64 h-64 sm:w-76 sm:h-76 ${flipArrow}`}
+                style={{ filter: 'drop-shadow(0 0 26px rgba(192,132,252,0.9))' }}
+              />
+            </div>
+            <div className="absolute inset-6 rounded-full border-4 border-[#c084fc] animate-shockwave" />
+            <ParticleBurst color="#a371f7" count={12} />
+          </div>
+        );
+      }
       // 幻影四連斬: Four rapid crisscrossing neon-violet shadow slashes!
       return (
         <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass}`}>
@@ -709,6 +997,27 @@ function HeroSkillVfx({ vfx }: { vfx: ActiveSkillVfx }) {
   // ==================== 6. BARD ====================
   if (vfx.actorJobId === 'bard') {
     if (sid === 'bard_finale' || vfx.isUltimate) {
+      const customBardUlt = resolveVfxAsset('ult_bard');
+      if (customBardUlt && !imgFailed) {
+        return (
+          <>
+            <div className={`absolute inset-0 flex items-center justify-center ${flipArrow}`}>
+              <div className="animate-music-wave">
+                <VfxSpriteImg
+                  src={customBardUlt}
+                  onError={() => setImgFailed(true)}
+                  className="w-[340px] sm:w-[460px] max-h-[240px]"
+                  style={{ filter: 'drop-shadow(0 0 26px rgba(236,127,169,0.88))' }}
+                />
+              </div>
+            </div>
+            <div className={`absolute top-1/2 -translate-y-1/2 ${targetSideClass}`}>
+              <div className="w-44 h-44 rounded-full border-[5px] border-[#ec7fa9] animate-shockwave" />
+              <ParticleBurst color="#ec7fa9" count={12} />
+            </div>
+          </>
+        );
+      }
       // 歌唱永不停: Sweeping rose-gold symphony soundwaves + dancing notes storm!
       return (
         <>
@@ -777,6 +1086,11 @@ export function BattleStageVfx({
   wordVfxList,
   skillVfx,
 }: BattleStageVfxProps) {
+  useEffect(() => {
+    preloadVfxAssets();
+    preloadChromaKeyedCombatVfx();
+  }, []);
+
   const moteColor =
     stageId === 'ancient_forest'
       ? 'bg-[#bef264] shadow-[0_0_10px_#84cc16]'
@@ -831,19 +1145,44 @@ export function BattleStageVfx({
               <BasicAttackProjectile jobId={orb.actorJobId} direction={orb.direction} />
             </div>
 
-            {/* Target Impact Ring & Pixel Spark Burst on Every Basic Word Hit */}
+            {/* Brief Luminous Screen Flash on Critical Word Hit */}
+            {orb.isCrit && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-radial from-[#fef08a]/55 via-[#ef4444]/18 to-transparent animate-vfx-crit-flash"
+              />
+            )}
+
+            {/* Target Impact Ring & Pixel Hit / Crit Spark Burst on Every Basic Word Hit */}
             <div
               className={`absolute top-1/2 -translate-y-1/2 ${
                 orb.direction === 'right' ? 'right-[18%]' : 'left-[18%]'
               }`}
             >
               <div
-                className={`rounded-full animate-shockwave ${
-                  orb.hitWeakness ? 'w-32 h-32 border-4 border-[#facc15]' : 'w-20 h-20 border-2'
+                className={`absolute left-1/2 top-1/2 ${
+                  orb.isCrit
+                    ? 'w-32 h-32 sm:w-40 sm:h-40 animate-vfx-hit-crit'
+                    : 'w-22 h-22 sm:w-28 sm:h-28 animate-vfx-hit-normal'
                 }`}
-                style={orb.hitWeakness ? undefined : { borderColor: jobAccent }}
+              >
+                <ChromaCombatVfxImg
+                  assetKey={orb.isCrit ? 'hit_crit' : 'hit_normal'}
+                  className="w-full h-full"
+                  style={{
+                    filter: orb.isCrit
+                      ? 'drop-shadow(0 0 22px rgba(250,204,21,0.95))'
+                      : 'drop-shadow(0 0 10px rgba(254,240,138,0.8))',
+                  }}
+                />
+              </div>
+              <div
+                className={`rounded-full animate-shockwave ${
+                  orb.isCrit || orb.hitWeakness ? 'w-32 h-32 border-4 border-[#facc15]' : 'w-20 h-20 border-2'
+                }`}
+                style={orb.isCrit || orb.hitWeakness ? undefined : { borderColor: jobAccent }}
               />
-              <ParticleBurst color={orb.hitWeakness ? '#facc15' : jobAccent} count={orb.hitWeakness ? 8 : 5} />
+              <ParticleBurst color={orb.isCrit || orb.hitWeakness ? '#facc15' : jobAccent} count={orb.isCrit || orb.hitWeakness ? 8 : 5} />
             </div>
           </div>
         );
@@ -852,6 +1191,14 @@ export function BattleStageVfx({
       {/* Active Job Skill & Boss Counterattack VFX */}
       {skillVfx && (
         <div key={skillVfx.id} className="absolute inset-0">
+          {/* Brief Bright Screen Flash on Critical Skill Hit */}
+          {skillVfx.isCrit && !skillVfx.isSupport && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-radial from-[#fef08a]/50 via-[#ef4444]/16 to-transparent animate-vfx-crit-flash"
+            />
+          )}
+
           {/* Skill Cut-In Banner cleanly placed below Top Boss/PvP HUD to avoid any overlap */}
           <div
             className={`absolute left-1/2 -translate-x-1/2 z-30 ${
@@ -879,13 +1226,20 @@ export function BattleStageVfx({
             <HeroSkillVfx vfx={skillVfx} />
           )}
 
-          {/* Extra Golden Diamond Burst on BREAK! */}
+          {/* Extra Pixel Shield Shatter Burst on BREAK! */}
           {skillVfx.triggeredBreak && (
             <div
               className={`absolute top-1/2 -translate-y-1/2 ${
                 skillVfx.direction === 'right' ? 'right-[16%]' : 'left-[16%]'
               }`}
             >
+              <div className="absolute left-1/2 top-1/2 w-44 h-44 sm:w-52 sm:h-52 animate-vfx-shield-break">
+                <ChromaCombatVfxImg
+                  assetKey="shield_break"
+                  className="w-full h-full"
+                  style={{ filter: 'drop-shadow(0 0 24px rgba(56,189,248,0.95))' }}
+                />
+              </div>
               <div className="w-40 h-40 rounded-full border-[6px] border-[#fef08a] shadow-[0_0_40px_#facc15] animate-shockwave" />
               <ParticleBurst color="#facc15" count={12} />
             </div>
