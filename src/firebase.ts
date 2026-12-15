@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
+  signInAnonymously,
   signInWithPopup,
   signOut,
   type User,
@@ -91,14 +92,22 @@ export function formatAuthErrorMessage(error: unknown): string {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     return `此網域（${host}）尚未加入 Firebase 授權網域。請到 Firebase Console → Authentication → Settings → Authorized domains 新增「${host}」。`;
   }
-  if (code === 'auth/network-request-failed') {
-    return '網路連線不穩，無法完成 Google 登入，請稍後再試。';
+  if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+    return '尚未在 Firebase Console 啟用「匿名登入」。請到 Firebase Console → Authentication → Sign-in method → 開啟 Anonymous，或改用「Google 登入」／「免登入掃碼直連 (P2P)」。';
   }
-  return error instanceof Error ? error.message : 'Google 登入失敗，請稍後再試。';
+  if (code === 'auth/network-request-failed') {
+    return '網路連線不穩，無法完成登入，請稍後再試。';
+  }
+  return error instanceof Error ? error.message : '登入失敗，請稍後再試。';
 }
 
 export async function signInWithGoogle(): Promise<User> {
   const credential = await signInWithPopup(auth, googleProvider);
+  return credential.user;
+}
+
+export async function signInAnonymouslyFirebase(): Promise<User> {
+  const credential = await signInAnonymously(auth);
   return credential.user;
 }
 

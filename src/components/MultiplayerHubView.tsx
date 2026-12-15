@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bot,
   Check,
+  Cloud,
   Copy,
   Crown,
   Info,
@@ -16,9 +17,11 @@ import {
   RefreshCw,
   Swords,
   Trash2,
+  UserCheck,
   Users,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { MultiplayerApi } from '../hooks/useMultiplayer.ts';
@@ -96,7 +99,8 @@ export function MultiplayerHubView({
       mp.updateSettings({ dictSettings: next });
     };
 
-    const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
+    const connParam = mp.transport === 'firebase' ? '&conn=cloud' : '&conn=p2p';
+    const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}${connParam}`;
 
     const copyRoomCode = () => {
       navigator.clipboard?.writeText(room.code).catch(() => {});
@@ -123,6 +127,9 @@ export function MultiplayerHubView({
               </h1>
               <span className="text-xs font-semibold text-[#e0b354]">
                 {room.mode === 'coop' ? '合作討伐・2–4人' : '競技對戰・1v1 / 2v2'}
+              </span>
+              <span className="text-[11px] font-medium text-[#94a3b8]">
+                · {mp.transport === 'p2p' ? '免登入 P2P 直連' : 'Firebase 雲端同步'}
               </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#94a3b8]">
@@ -866,47 +873,135 @@ export function MultiplayerHubView({
             </button>
           </div>
           <div className="flex items-center justify-end gap-2 text-[11px] text-[#94a3b8]">
-            <span>
-              雲端連線：
-              {!mp.authReady
-                ? '初始化中…'
-                : !mp.authUser
-                  ? '尚未登入'
-                  : mp.connected
-                    ? 'Firebase 即時同步中'
-                    : '暫時無法連線'}
-            </span>
-            {mp.authUser && (
+            {mp.transport === 'p2p' ? (
+              <span>
+                連線狀態：
+                <strong className="text-[#34d399] font-semibold">
+                  {mp.p2pBusy ? 'P2P 連線建立中…' : 'P2P 免登入直連就緒'}
+                </strong>
+              </span>
+            ) : (
               <>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sound.playCursor();
-                    void mp.signOut();
-                  }}
-                  className="text-[#fda4af] hover:text-white underline underline-offset-4 cursor-pointer"
-                >
-                  登出
-                </button>
+                <span>
+                  雲端連線：
+                  {!mp.authReady
+                    ? '初始化中…'
+                    : !mp.authUser
+                      ? '尚未登入'
+                      : mp.connected
+                        ? mp.authUser.isAnonymous
+                          ? 'Firebase 同步中（匿名旅人）'
+                          : 'Firebase 即時同步中'
+                        : '暫時無法連線'}
+                </span>
+                {mp.authUser && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sound.playCursor();
+                        void mp.signOut();
+                      }}
+                      className="text-[#fda4af] hover:text-white underline underline-offset-4 cursor-pointer"
+                    >
+                      登出
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
 
-      {mp.authReady && !mp.authUser && (
-        <div className="mt-6 hd2d-panel hd2d-frame-gold rounded-xl px-6 py-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+      {/* Dual-Transport Mode Switcher */}
+      <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            sound.playCursor();
+            mp.setTransport('p2p');
+          }}
+          className={`rounded-lg px-4 py-3.5 border text-left transition-all cursor-pointer flex items-start gap-3 ${
+            mp.transport === 'p2p'
+              ? 'bg-[#231d12] border-[#e0b354] shadow-[0_0_20px_rgba(224,179,84,0.16)]'
+              : 'bg-[#131722] border-[#2c3447] hover:border-[#5e523a]'
+          }`}
+        >
+          <Zap
+            className={`w-5 h-5 shrink-0 mt-0.5 ${
+              mp.transport === 'p2p' ? 'text-[#fde68a]' : 'text-[#94a3b8]'
+            }`}
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`font-display text-sm sm:text-base font-bold ${
+                  mp.transport === 'p2p' ? 'text-[#fef08a]' : 'text-[#e2e8f0]'
+                }`}
+              >
+                免登入掃碼直連（P2P）
+              </span>
+              {mp.transport === 'p2p' && (
+                <span className="text-[11px] font-semibold text-[#34d399]">使用中</span>
+              )}
+            </div>
+            <p className="text-xs text-[#a6a092] mt-1 leading-relaxed">
+              完全免帳號登入，開房立即產生 4 碼房號與 QR Code，好友掃碼秒連同樂。
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            sound.playCursor();
+            mp.setTransport('firebase');
+          }}
+          className={`rounded-lg px-4 py-3.5 border text-left transition-all cursor-pointer flex items-start gap-3 ${
+            mp.transport === 'firebase'
+              ? 'bg-[#142033] border-[#38bdf8] shadow-[0_0_20px_rgba(56,189,248,0.16)]'
+              : 'bg-[#131722] border-[#2c3447] hover:border-[#3b5575]'
+          }`}
+        >
+          <Cloud
+            className={`w-5 h-5 shrink-0 mt-0.5 ${
+              mp.transport === 'firebase' ? 'text-[#7dd3fc]' : 'text-[#94a3b8]'
+            }`}
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`font-display text-sm sm:text-base font-bold ${
+                  mp.transport === 'firebase' ? 'text-[#bae6fd]' : 'text-[#e2e8f0]'
+                }`}
+              >
+                雲端公開大廳（Firebase）
+              </span>
+              {mp.transport === 'firebase' && (
+                <span className="text-[11px] font-semibold text-[#38bdf8]">使用中</span>
+              )}
+            </div>
+            <p className="text-xs text-[#a6a092] mt-1 leading-relaxed">
+              支援公開房間列表與嚴格防火牆／校園網路穿透，可選匿名或 Google 登入。
+            </p>
+          </div>
+        </button>
+      </div>
+
+      {mp.transport === 'firebase' && mp.authReady && !mp.authUser && (
+        <div className="mt-5 hd2d-panel hd2d-frame-gold rounded-xl px-6 py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#e0b354]">
-              <Users className="w-4 h-4" />
-              <span>Firebase 雲端即時多人連線（支援 GitHub Pages）</span>
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#7dd3fc]">
+              <Cloud className="w-4 h-4" />
+              <span>Firebase 雲端即時多人連線</span>
             </div>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f3efe6]">
-              登入 Google 帳號以建立或加入多人房間
+              選擇匿名或 Google 登入以進入雲端公開大廳
             </h2>
             <p className="text-xs sm:text-sm text-[#cbd5e1] leading-relaxed">
-              登入後即可建立 4 位數房號與 QR Code，與好友跨裝置進行 2–4 人合作討伐或 1v1 / 2v2 競技對戰；系統只會讀取你的帳號識別碼用於房間權限驗證。
+              若想完全免登入直接掃碼遊玩，也可點擊上方切換回「免登入掃碼直連（P2P）」模式。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -915,28 +1010,40 @@ export function MultiplayerHubView({
               disabled={mp.signingIn}
               onClick={() => {
                 sound.playCursor();
-                void mp.signIn();
+                void mp.signInAnonymous();
               }}
               className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-md bg-[#e0b354] text-[#11131a] text-sm font-bold hover:bg-[#f2ca70] disabled:opacity-55 shadow-[0_0_24px_rgba(224,179,84,0.28)] transition-colors cursor-pointer whitespace-nowrap"
             >
+              <UserCheck className="w-4 h-4" />
+              {mp.signingIn ? '連線驗證中…' : '免帳號匿名進入'}
+            </button>
+            <button
+              type="button"
+              disabled={mp.signingIn}
+              onClick={() => {
+                sound.playCursor();
+                void mp.signIn();
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-md border border-[#e0b354]/65 bg-[#1e1a12] text-sm font-semibold text-[#fde68a] hover:bg-[#2a2417] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
+            >
               <LogIn className="w-4 h-4" />
-              {mp.signingIn ? '登入視窗開啟中…' : '使用 Google 帳號登入'}
+              Google 帳號登入
             </button>
             <button
               type="button"
               onClick={() => {
                 sound.playCursor();
-                onBack();
+                mp.setTransport('p2p');
               }}
               className="px-4 py-3 rounded-md border border-[#3a455e] bg-[#161c2c] text-xs font-semibold text-[#cbd5e1] hover:border-[#e0b354] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
             >
-              返回玩單人冒險
+              改用免登入 P2P
             </button>
           </div>
         </div>
       )}
 
-      {mp.authUser && !mp.connected && mp.serverUnavailable && (
+      {mp.transport === 'firebase' && mp.authUser && !mp.connected && mp.serverUnavailable && (
         <div className="mt-5 rounded-lg border border-[#e0b354]/55 bg-[#1b1812]/95 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <WifiOff className="w-5 h-5 text-[#e0b354] shrink-0 mt-0.5" />
@@ -945,20 +1052,20 @@ export function MultiplayerHubView({
                 雲端多人連線暫時無法使用
               </div>
               <p className="text-xs text-[#cbd5e1] leading-relaxed">
-                可能是網路暫時中斷或雲端資料庫免費額度已達上限；你仍可直接返回暢玩「單人冒險」，或稍後點擊重試連線。
+                可能是網路暫時中斷或雲端資料庫額度受限；你可以立即改用「免登入 P2P 直連」或重試連線。
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 sound.playCursor();
-                onBack();
+                mp.setTransport('p2p');
               }}
               className="px-3.5 py-2 rounded-md bg-[#e0b354] text-[#11131a] text-xs font-bold hover:bg-[#f2ca70] transition-colors cursor-pointer whitespace-nowrap"
             >
-              返回玩單人冒險
+              改用免登入 P2P
             </button>
             <button
               type="button"
@@ -1131,7 +1238,7 @@ export function MultiplayerHubView({
 
           <button
             type="button"
-            disabled={!mp.connected}
+            disabled={!mp.connected || mp.p2pBusy}
             onClick={() => {
               sound.playBoost(1);
               mp.createRoom({
@@ -1144,11 +1251,15 @@ export function MultiplayerHubView({
             className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-md bg-[#e0b354] text-[#11131a] font-bold text-sm hover:bg-[#f2ca70] disabled:opacity-45 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            建立房間並取得房號
+            {mp.p2pBusy
+              ? '建立房間連線中…'
+              : mp.transport === 'p2p'
+                ? '免登入建立房間並產生 QR Code'
+                : '建立雲端公開房間並取得房號'}
           </button>
         </div>
 
-        {/* Right: Join by Code + Live Public Room List */}
+        {/* Right: Join by Code + Live Public Room List / P2P Guide */}
         <div className="lg:col-span-5 space-y-5">
           {/* Direct Code Join */}
           <div className="hd2d-panel rounded-lg p-5">
@@ -1177,92 +1288,125 @@ export function MultiplayerHubView({
               />
               <button
                 type="submit"
-                disabled={!mp.connected || joinCode.replace(/\D/g, '').length < 4}
+                disabled={!mp.connected || mp.p2pBusy || joinCode.replace(/\D/g, '').length < 4}
                 className="px-6 py-2.5 rounded-md bg-[#232b3e] border border-[#e0b354]/60 text-sm font-semibold text-[#fef08a] hover:bg-[#2d364d] disabled:opacity-40 cursor-pointer whitespace-nowrap"
               >
-                加入房間
+                {mp.p2pBusy ? '連線中…' : '加入房間'}
               </button>
             </form>
           </div>
 
-          {/* Live Public Rooms */}
-          <div className="hd2d-panel rounded-lg p-5">
-            <div className="flex items-center justify-between mb-3">
+          {/* Public Rooms (Firebase) OR P2P Quick Guide */}
+          {mp.transport === 'p2p' ? (
+            <div className="hd2d-panel rounded-lg p-5 space-y-4">
               <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#e0b354]" />
+                <QrCode className="w-4 h-4 text-[#e0b354]" />
                 <h2 className="font-display text-lg font-bold text-[#f3efe6]">
-                  公開房間大廳
+                  P2P 掃碼直連說明
                 </h2>
+              </div>
+              <div className="space-y-2.5 text-xs text-[#cbd5e1] leading-relaxed">
+                <p>
+                  1. 點擊左側「免登入建立房間」，系統會立即產生 <strong className="text-[#fde68a]">4 位數房號</strong> 與專屬 QR Code。
+                </p>
+                <p>
+                  2. 好友直接用手機掃描 QR Code 或輸入房號即可秒連入房，全程不需註冊或登入帳號。
+                </p>
+                <p className="text-[#94a3b8]">
+                  若在公司／校園嚴格防火牆下無法點對點直連，或想瀏覽公開房間列表，可一鍵切換到 Firebase 雲端公開大廳。
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
                   sound.playCursor();
-                  mp.refreshRooms();
+                  mp.setTransport('firebase');
                 }}
-                className="inline-flex items-center gap-1 text-xs text-[#a6a092] hover:text-[#e0b354] cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-md border border-[#38bdf8]/55 bg-[#122236] text-xs font-semibold text-[#bae6fd] hover:bg-[#19304d] transition-colors cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                重新整理
+                <Cloud className="w-4 h-4" />
+                切換至雲端公開大廳（Firebase）
               </button>
             </div>
-
-            {mp.publicRooms.length === 0 ? (
-              <div className="py-10 text-center text-sm text-[#8d96ab] border border-dashed border-[#2c3447] rounded-md">
-                目前尚無進行中的公開房間，立即在左側建立一個房間邀請夥伴或加入電腦開戰吧！
+          ) : (
+            <div className="hd2d-panel rounded-lg p-5">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#e0b354]" />
+                  <h2 className="font-display text-lg font-bold text-[#f3efe6]">
+                    公開房間大廳
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playCursor();
+                    mp.refreshRooms();
+                  }}
+                  className="inline-flex items-center gap-1 text-xs text-[#a6a092] hover:text-[#e0b354] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  重新整理
+                </button>
               </div>
-            ) : (
-              <div className="space-y-2.5">
-                {mp.publicRooms.map((r) => {
-                  const totalSeats = r.playerCount + r.botCount;
-                  const canJoin = r.status === 'lobby' && totalSeats < r.maxPlayers;
-                  return (
-                    <div
-                      key={r.code}
-                      className="rounded-md bg-[#131723] border border-[#2c3447] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-sm text-[#e0b354]">
-                            #{r.code}
-                          </span>
-                          <span className="font-semibold text-sm text-[#f3efe6]">
-                            {r.name}
-                          </span>
-                          <span className="text-xs text-[#94a3b8]">
-                            · {r.mode === 'coop' ? '合作打怪' : '競技對戰'}
-                          </span>
-                        </div>
-                        <div className="text-xs text-[#9ea6b8] mt-1">
-                          {STAGES[r.stageId].name} · 人數 {totalSeats}/{r.maxPlayers}
-                          {r.botCount > 0 ? `（含 ${r.botCount} 電腦）` : ''} ·{' '}
-                          {[
-                            r.dictSettings.general && '一般',
-                            r.dictSettings.bible && '聖經',
-                            r.dictSettings.idiom && '成語',
-                          ]
-                            .filter(Boolean)
-                            .join('/')}
-                        </div>
-                      </div>
 
-                      <button
-                        type="button"
-                        disabled={!canJoin}
-                        onClick={() => {
-                          sound.playCursor();
-                          mp.joinRoom(r.code, createJob);
-                        }}
-                        className="px-4 py-1.5 rounded bg-[#e0b354] text-[#11131a] font-bold text-xs hover:bg-[#f2ca70] disabled:bg-[#252c3d] disabled:text-[#64748b] cursor-pointer whitespace-nowrap"
+              {mp.publicRooms.length === 0 ? (
+                <div className="py-10 text-center text-sm text-[#8d96ab] border border-dashed border-[#2c3447] rounded-md">
+                  目前尚無進行中的公開房間，立即在左側建立一個房間邀請夥伴或加入電腦開戰吧！
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {mp.publicRooms.map((r) => {
+                    const totalSeats = r.playerCount + r.botCount;
+                    const canJoin = r.status === 'lobby' && totalSeats < r.maxPlayers;
+                    return (
+                      <div
+                        key={r.code}
+                        className="rounded-md bg-[#131723] border border-[#2c3447] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                       >
-                        {r.status === 'battle' ? '戰鬥中' : totalSeats >= 4 ? '已滿員' : '加入'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-sm text-[#e0b354]">
+                              #{r.code}
+                            </span>
+                            <span className="font-semibold text-sm text-[#f3efe6]">
+                              {r.name}
+                            </span>
+                            <span className="text-xs text-[#94a3b8]">
+                              · {r.mode === 'coop' ? '合作打怪' : '競技對戰'}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#9ea6b8] mt-1">
+                            {STAGES[r.stageId].name} · 人數 {totalSeats}/{r.maxPlayers}
+                            {r.botCount > 0 ? `（含 ${r.botCount} 電腦）` : ''} ·{' '}
+                            {[
+                              r.dictSettings.general && '一般',
+                              r.dictSettings.bible && '聖經',
+                              r.dictSettings.idiom && '成語',
+                            ]
+                              .filter(Boolean)
+                              .join('/')}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!canJoin}
+                          onClick={() => {
+                            sound.playCursor();
+                            mp.joinRoom(r.code, createJob);
+                          }}
+                          className="px-4 py-1.5 rounded bg-[#e0b354] text-[#11131a] font-bold text-xs hover:bg-[#f2ca70] disabled:bg-[#252c3d] disabled:text-[#64748b] cursor-pointer whitespace-nowrap"
+                        >
+                          {r.status === 'battle' ? '戰鬥中' : totalSeats >= 4 ? '已滿員' : '加入'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

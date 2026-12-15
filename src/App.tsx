@@ -212,13 +212,14 @@ export default function App() {
     achievements.recordBattleResult(activeBattle, activeMyCombatantId);
   }, [activeBattle, activeMyCombatantId, achievements.recordBattleResult]);
 
-  // Clean ?room= query param from address bar once entered room so later reloads stay clean
+  // Clean ?room= & ?conn= query params from address bar once entered room so later reloads stay clean
   useEffect(() => {
     if (!initialUrlRoomCode || !mp.room) return;
     try {
       const url = new URL(window.location.href);
-      if (url.searchParams.has('room')) {
+      if (url.searchParams.has('room') || url.searchParams.has('conn')) {
         url.searchParams.delete('room');
+        url.searchParams.delete('conn');
         window.history.replaceState({}, '', url.pathname + url.search + url.hash);
       }
     } catch {

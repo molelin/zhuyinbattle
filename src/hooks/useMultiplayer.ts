@@ -21,9 +21,11 @@ import {
   handleFirestoreError,
   isQuotaExceededError,
   OperationType,
+  signInAnonymouslyFirebase,
   signInWithGoogle,
   signOutFirebase,
 } from '../firebase.ts';
+import { usePeerMultiplayer } from './usePeerMultiplayer.ts';
 import type { TravelerTitleId } from '../shared/achievements.ts';
 import {
   advanceBattleTick,
@@ -105,18 +107,25 @@ interface BotSchedule {
   nextSkillAt: number;
 }
 
+export type MultiplayerTransport = 'p2p' | 'firebase';
+
 export interface AuthUserSummary {
   uid: string;
   displayName: string | null;
   photoURL: string | null;
   emailVerified: boolean;
+  isAnonymous: boolean;
 }
 
 export interface MultiplayerApi {
+  transport: MultiplayerTransport;
+  setTransport: (next: MultiplayerTransport) => void;
+  p2pBusy: boolean;
   authReady: boolean;
   authUser: AuthUserSummary | null;
   signingIn: boolean;
   signIn: () => Promise<void>;
+  signInAnonymous: () => Promise<void>;
   signOut: () => Promise<void>;
   effectivePlayerId: string;
   connected: boolean;
@@ -272,7 +281,19 @@ function mapFirebaseUser(user: User | null): AuthUserSummary | null {
     displayName: user.displayName,
     photoURL: user.photoURL,
     emailVerified: user.emailVerified,
+    isAnonymous: user.isAnonymous,
   };
+}
+
+function getInitialTransportFromUrl(): MultiplayerTransport {
+  if (typeof window === 'undefined') return 'p2p';
+  try {
+    const conn = new URLSearchParams(window.location.search).get('conn');
+    if (conn === 'cloud' || conn === 'firebase') return 'firebase';
+  } catch {
+    // ignore
+  }
+  return 'p2p';
 }
 
 function makeActionId(uid: string): string {
@@ -288,6 +309,18 @@ export function useMultiplayer(
   initialJoinCode?: string | null,
   titleId: TravelerTitleId = 'wanderer',
 ): MultiplayerApi {
+  const [transport, setTransportState] = useState<MultiplayerTransport>(getInitialTransportFromUrl);
+  const firebaseActive = active && transport === 'firebase';
+  const p2pActive = active && transport === 'p2p';
+
+  const peerMp = usePeerMultiplayer(
+    playerId,
+    nickname,
+    p2pActive,
+    p2pActive ? initialJoinCode : null,
+    titleId,
+  );
+
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -323,9 +356,11 @@ export function useMultiplayer(
   const autoJoinedCodeRef = useRef<string | null>(null);
 
   const uid = authUser?.uid ?? null;
-  const effectivePlayerId = uid ?? playerId;
-  const isVerifiedSignedIn = Boolean(authReady && authUser && authUser.emailVerified);
-  const connected = isVerifiedSignedIn && !serverUnavailable;
+  const effectivePlayerId = transport === 'firebase' ? (uid ?? playerId) : playerId;
+  const isVerifiedSignedIn = Boolean(
+    authReady && authUser && (authUser.emailVerified || authUser.isAnonymous),
+  );
+  const firebaseConnected = isVerifiedSignedIn && !serverUnavailable;
 
   const room = roomDoc && roomDoc.status !== 'closed' ? toGameRoom(roomDoc) : null;
   const mySlot = room && uid ? room.slots.find((s) => s.playerId === uid) ?? null : null;
@@ -346,6 +381,20 @@ export function useMultiplayer(
     setError(null);
     try {
       const user = await signInWithGoogle();
+      setAuthUser(mapFirebaseUser(user));
+      setServerUnavailable(false);
+    } catch (err) {
+      setError(formatAuthErrorMessage(err));
+    } finally {
+      setSigningIn(false);
+    }
+  }, []);
+
+  const signInAnonymous = useCallback(async () => {
+    setSigningIn(true);
+    setError(null);
+    try {
+      const user = await signInAnonymouslyFirebase();
       setAuthUser(mapFirebaseUser(user));
       setServerUnavailable(false);
     } catch (err) {
@@ -404,7 +453,7 @@ export function useMultiplayer(
   }, [isVerifiedSignedIn, reportFirestoreFailure]);
 
   useEffect(() => {
-    if (!active || !isVerifiedSignedIn || activeRoomCode) return;
+    if (!firebaseActive || !isVerifiedSignedIn || activeRoomCode) return;
     const path = 'rooms';
     const q = query(collection(db, path), where('isPublic', '==', true), limit(25));
     const unsub = onSnapshot(
@@ -422,11 +471,11 @@ export function useMultiplayer(
       },
     );
     return unsub;
-  }, [active, isVerifiedSignedIn, activeRoomCode, reportFirestoreFailure]);
+  }, [firebaseActive, isVerifiedSignedIn, activeRoomCode, reportFirestoreFailure]);
 
   // ==================== 3. ACTIVE ROOM DOCUMENT LISTENER ====================
   useEffect(() => {
-    if (!active || !isVerifiedSignedIn || !activeRoomCode || !uid) return;
+    if (!firebaseActive || !isVerifiedSignedIn || !activeRoomCode || !uid) return;
     const roomPath = `rooms/${activeRoomCode}`;
     lastAppliedVersionRef.current = -1;
     processedActionIdsRef.current.clear();
@@ -492,7 +541,7 @@ export function useMultiplayer(
     );
 
     return unsub;
-  }, [active, isVerifiedSignedIn, activeRoomCode, uid, reportFirestoreFailure]);
+  }, [firebaseActive, isVerifiedSignedIn, activeRoomCode, uid, reportFirestoreFailure]);
 
   // ==================== 4. SERIALIZED HOST COMMIT HELPER ====================
   const enqueueHostRoomUpdate = useCallback(
@@ -635,7 +684,7 @@ export function useMultiplayer(
 
   // ==================== 6. HOST SUBCOLLECTION ACTIONS LISTENER ====================
   useEffect(() => {
-    if (!active || !isVerifiedSignedIn || !activeRoomCode || !isHost) return;
+    if (!firebaseActive || !isVerifiedSignedIn || !activeRoomCode || !isHost) return;
     const actionsPath = `rooms/${activeRoomCode}/actions`;
     const q = query(collection(db, 'rooms', activeRoomCode, 'actions'), limit(30));
 
@@ -728,11 +777,11 @@ export function useMultiplayer(
       }
       pendingActionsRef.current = [];
     };
-  }, [active, isVerifiedSignedIn, activeRoomCode, isHost, enqueueHostRoomUpdate, applyActionToRoomState, reportFirestoreFailure]);
+  }, [firebaseActive, isVerifiedSignedIn, activeRoomCode, isHost, enqueueHostRoomUpdate, applyActionToRoomState, reportFirestoreFailure]);
 
   // ==================== 7. REAL-TIME 250ms VISUAL TICK + EVENT-DRIVEN HOST SYNC ====================
   useEffect(() => {
-    if (!active || !activeRoomCode || !localBattle || localBattle.status !== 'ongoing') {
+    if (!firebaseActive || !activeRoomCode || !localBattle || localBattle.status !== 'ongoing') {
       return;
     }
 
@@ -829,7 +878,7 @@ export function useMultiplayer(
     }, TICK_MS);
 
     return () => clearInterval(timer);
-  }, [active, activeRoomCode, localBattle?.id, localBattle?.status, isHost, enqueueHostRoomUpdate]);
+  }, [firebaseActive, activeRoomCode, localBattle?.id, localBattle?.status, isHost, enqueueHostRoomUpdate]);
 
   // ==================== 8. ROOM ACTIONS (CLIENT API) ====================
   const createRoom = useCallback(
@@ -992,14 +1041,14 @@ export function useMultiplayer(
     [isVerifiedSignedIn, uid, authUser?.displayName, reportFirestoreFailure],
   );
 
-  // Auto-join from QR ?room=XXXX link once authenticated
+  // Auto-join from QR ?room=XXXX&conn=cloud link once authenticated in Firebase mode
   useEffect(() => {
-    if (!active || !isVerifiedSignedIn || activeRoomCode || !initialJoinCode) return;
+    if (!firebaseActive || !isVerifiedSignedIn || activeRoomCode || !initialJoinCode) return;
     const cleaned = initialJoinCode.replace(/\D/g, '').slice(0, 6);
     if (cleaned.length < 4 || autoJoinedCodeRef.current === cleaned) return;
     autoJoinedCodeRef.current = cleaned;
     joinRoom(cleaned);
-  }, [active, isVerifiedSignedIn, activeRoomCode, initialJoinCode, joinRoom]);
+  }, [firebaseActive, isVerifiedSignedIn, activeRoomCode, initialJoinCode, joinRoom]);
 
   const leaveRoom = useCallback(() => {
     const cur = roomDocRef.current;
@@ -1350,14 +1399,86 @@ export function useMultiplayer(
     [uid, dispatchMemberAction],
   );
 
+  const clearFirebaseError = useCallback(() => setError(null), []);
+  const clearFirebaseWordFeedback = useCallback(() => setWordFeedback(null), []);
+  const retryFirebaseConnection = useCallback(() => {
+    setServerUnavailable(false);
+    setError(null);
+    refreshRooms();
+  }, [refreshRooms]);
+
+  const setTransport = useCallback(
+    (next: MultiplayerTransport) => {
+      if (next === transport) return;
+      if (transport === 'p2p' && peerMp.room) {
+        peerMp.leaveRoom();
+      } else if (transport === 'firebase' && roomDocRef.current) {
+        leaveRoom();
+      }
+      setError(null);
+      peerMp.clearError();
+      setTransportState(next);
+    },
+    [transport, peerMp, leaveRoom],
+  );
+
+  if (transport === 'p2p') {
+    return {
+      transport,
+      setTransport,
+      p2pBusy: peerMp.busy,
+      authReady,
+      authUser,
+      signingIn,
+      signIn,
+      signInAnonymous,
+      signOut,
+      effectivePlayerId: playerId,
+      connected: !peerMp.busy,
+      serverUnavailable: false,
+      publicRooms: [],
+      room: peerMp.room,
+      battle: peerMp.battle,
+      myCombatantId: peerMp.myCombatantId,
+      wordFeedback: peerMp.wordFeedback,
+      submittingWord: peerMp.submittingWord,
+      error: peerMp.error,
+      clearError: peerMp.clearError,
+      clearWordFeedback: peerMp.clearWordFeedback,
+      retryConnection: peerMp.clearError,
+      refreshRooms: peerMp.clearError,
+      createRoom: peerMp.createRoom,
+      joinRoom: peerMp.joinRoom,
+      leaveRoom: peerMp.leaveRoom,
+      selectJob: peerMp.selectJob,
+      toggleTeam: peerMp.toggleTeam,
+      toggleReady: peerMp.toggleReady,
+      updateSettings: peerMp.updateSettings,
+      addBot: peerMp.addBot,
+      setBotJob: peerMp.setBotJob,
+      removeBot: peerMp.removeBot,
+      startRoomBattle: peerMp.startRoomBattle,
+      startNextStage: peerMp.startNextStage,
+      returnToLobby: peerMp.returnToLobby,
+      togglePause: peerMp.togglePause,
+      redrawPool: peerMp.redrawPool,
+      submitWord: peerMp.submitWord,
+      castSkill: peerMp.castSkill,
+    };
+  }
+
   return {
+    transport,
+    setTransport,
+    p2pBusy: false,
     authReady,
     authUser,
     signingIn,
     signIn,
+    signInAnonymous,
     signOut,
     effectivePlayerId,
-    connected,
+    connected: firebaseConnected,
     serverUnavailable,
     publicRooms,
     room,
@@ -1366,13 +1487,9 @@ export function useMultiplayer(
     wordFeedback,
     submittingWord,
     error,
-    clearError: useCallback(() => setError(null), []),
-    clearWordFeedback: useCallback(() => setWordFeedback(null), []),
-    retryConnection: useCallback(() => {
-      setServerUnavailable(false);
-      setError(null);
-      refreshRooms();
-    }, [refreshRooms]),
+    clearError: clearFirebaseError,
+    clearWordFeedback: clearFirebaseWordFeedback,
+    retryConnection: retryFirebaseConnection,
     refreshRooms,
     createRoom,
     joinRoom,
