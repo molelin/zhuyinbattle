@@ -308,8 +308,10 @@ export function HeroPixelSprite({
   const sprite = HERO_HD2D_SPRITES[jobId] ?? HERO_HD2D_SPRITES.warrior;
 
   useEffect(() => {
-    preloadHitSprites();
-  }, []);
+    setImgFailed(false);
+    setHitImgFailed(false);
+    setAttackImgFailed(false);
+  }, [jobId]);
 
   const useHitPose = pose === 'hit' && Boolean(sprite.hitSrc) && !hitImgFailed;
   const useAttackPose = pose === 'attack' && Boolean(sprite.attackSrc) && !attackImgFailed;
@@ -380,8 +382,10 @@ export function MonsterPixelSprite({
   const sprite = MONSTER_HD2D_SPRITES[monsterKey] ?? MONSTER_HD2D_SPRITES.forest_treant;
 
   useEffect(() => {
-    preloadHitSprites();
-  }, []);
+    setImgFailed(false);
+    setHitImgFailed(false);
+    setAttackImgFailed(false);
+  }, [monsterKey]);
 
   const useHitPose = pose === 'hit' && Boolean(sprite.hitSrc) && !hitImgFailed;
   const useAttackPose = pose === 'attack' && Boolean(sprite.attackSrc) && !attackImgFailed;

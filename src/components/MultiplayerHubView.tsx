@@ -7,6 +7,7 @@ import {
   Crown,
   Info,
   Link2,
+  LogIn,
   LogOut,
   Maximize2,
   Palette,
@@ -864,27 +865,87 @@ export function MultiplayerHubView({
               更換外觀
             </button>
           </div>
-          <div className="text-[11px] text-[#94a3b8]">
-            連線伺服器：
-            {mp.connected
-              ? '已連線'
-              : mp.serverUnavailable
-                ? '未偵測到多人伺服器'
-                : '連線中…'}
+          <div className="flex items-center justify-end gap-2 text-[11px] text-[#94a3b8]">
+            <span>
+              雲端連線：
+              {!mp.authReady
+                ? '初始化中…'
+                : !mp.authUser
+                  ? '尚未登入'
+                  : mp.connected
+                    ? 'Firebase 即時同步中'
+                    : '暫時無法連線'}
+            </span>
+            {mp.authUser && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playCursor();
+                    void mp.signOut();
+                  }}
+                  className="text-[#fda4af] hover:text-white underline underline-offset-4 cursor-pointer"
+                >
+                  登出
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      {!mp.connected && mp.serverUnavailable && (
+      {mp.authReady && !mp.authUser && (
+        <div className="mt-6 hd2d-panel hd2d-frame-gold rounded-xl px-6 py-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#e0b354]">
+              <Users className="w-4 h-4" />
+              <span>Firebase 雲端即時多人連線（支援 GitHub Pages）</span>
+            </div>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f3efe6]">
+              登入 Google 帳號以建立或加入多人房間
+            </h2>
+            <p className="text-xs sm:text-sm text-[#cbd5e1] leading-relaxed">
+              登入後即可建立 4 位數房號與 QR Code，與好友跨裝置進行 2–4 人合作討伐或 1v1 / 2v2 競技對戰；系統只會讀取你的帳號識別碼用於房間權限驗證。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={mp.signingIn}
+              onClick={() => {
+                sound.playCursor();
+                void mp.signIn();
+              }}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-md bg-[#e0b354] text-[#11131a] text-sm font-bold hover:bg-[#f2ca70] disabled:opacity-55 shadow-[0_0_24px_rgba(224,179,84,0.28)] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LogIn className="w-4 h-4" />
+              {mp.signingIn ? '登入視窗開啟中…' : '使用 Google 帳號登入'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                onBack();
+              }}
+              className="px-4 py-3 rounded-md border border-[#3a455e] bg-[#161c2c] text-xs font-semibold text-[#cbd5e1] hover:border-[#e0b354] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              返回玩單人冒險
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mp.authUser && !mp.connected && mp.serverUnavailable && (
         <div className="mt-5 rounded-lg border border-[#e0b354]/55 bg-[#1b1812]/95 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <WifiOff className="w-5 h-5 text-[#e0b354] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="font-display text-sm font-bold text-[#fde68a]">
-                目前為純前端靜態頁面模式，未連接即時多人伺服器
+                雲端多人連線暫時無法使用
               </div>
               <p className="text-xs text-[#cbd5e1] leading-relaxed">
-                GitHub Pages 等靜態託管不支援 WebSocket 多人連線，但「單人冒險」、注音拼詞與旅人典籍皆已內建前端離線辭庫，可直接暢玩。
+                可能是網路暫時中斷或雲端資料庫免費額度已達上限；你仍可直接返回暢玩「單人冒險」，或稍後點擊重試連線。
               </p>
             </div>
           </div>
@@ -915,9 +976,9 @@ export function MultiplayerHubView({
       )}
 
       {mp.error && (
-        <div className="mt-4 px-4 py-2.5 rounded-md bg-[#3b151e] border border-[#fb7185]/60 text-xs text-[#fecdd3] flex items-center justify-between">
+        <div className="mt-4 px-4 py-2.5 rounded-md bg-[#3b151e] border border-[#fb7185]/60 text-xs text-[#fecdd3] flex items-center justify-between gap-3">
           <span>{mp.error}</span>
-          <button type="button" onClick={mp.clearError} className="underline cursor-pointer">
+          <button type="button" onClick={mp.clearError} className="underline cursor-pointer shrink-0">
             關閉
           </button>
         </div>

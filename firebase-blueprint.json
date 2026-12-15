@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Multiplayer Game Room",
+      "description": "A real-time multiplayer Co-op or PvP room containing lobby slots, game settings, and authoritative battle state.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "4 to 6 digit numeric room code used for joining and QR sharing.",
+          "minLength": 4,
+          "maxLength": 6,
+          "pattern": "^[0-9]{4,6}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the multiplayer room.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mode": {
+          "type": "string",
+          "description": "Battle mode for the room.",
+          "enum": ["coop", "pvp"]
+        },
+        "stageId": {
+          "type": "string",
+          "description": "Selected adventure stage or PvP arena identifier.",
+          "enum": ["ancient_forest", "ember_ruins", "astral_sanctum"]
+        },
+        "dictSettings": {
+          "type": "object",
+          "description": "Enabled Zhuyin dictionary categories (general, bible, idiom)."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host (immutable after creation).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1 to 4) of Firebase Auth UIDs currently in the room."
+        },
+        "slots": {
+          "type": "array",
+          "description": "Bounded list (1 to 4) of human and bot player seat configurations."
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle status of the room; 'closed' is terminal.",
+          "enum": ["lobby", "battle", "finished", "closed"]
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room appears in the public room browser."
+        },
+        "battle": {
+          "type": "object",
+          "description": "Authoritative BattleState map when in battle or finished, or null in lobby."
+        },
+        "lastWordFeedback": {
+          "type": "object",
+          "description": "Most recent WordSubmitFeedback map or null."
+        },
+        "stateVersion": {
+          "type": "number",
+          "description": "Monotonic integer version incremented on host state updates."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "mode",
+        "stageId",
+        "dictSettings",
+        "hostUid",
+        "memberUids",
+        "slots",
+        "status",
+        "isPublic",
+        "battle",
+        "lastWordFeedback",
+        "stateVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomAction": {
+      "title": "Multiplayer Room Action",
+      "description": "An immutable player command submitted by a current room member for host processing.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique action document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Parent room code.",
+          "minLength": 4,
+          "maxLength": 6,
+          "pattern": "^[0-9]{4,6}$"
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the member submitting the action.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Action command type.",
+          "enum": [
+            "select_job",
+            "toggle_team",
+            "toggle_ready",
+            "submit_word",
+            "cast_skill",
+            "redraw_pool",
+            "toggle_pause"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured action parameters (jobId, team, word, verifiedWord, targetId, skillId)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "roomCode",
+        "actorUid",
+        "type",
+        "payload",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Multiplayer lobby and live battle rooms indexed by 4-6 digit numeric room code."
+    },
+    "/rooms/{roomCode}/actions/{actionId}": {
+      "schema": { "$ref": "#/entities/RoomAction" },
+      "description": "Subcollection of player lobby/combat commands processed sequentially by the room host."
+    }
+  }
+}

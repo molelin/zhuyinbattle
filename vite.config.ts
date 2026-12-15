@@ -10,22 +10,16 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies the 78,000+ offline Zhuyin phrase index into dist/ so static
+      // hosting (e.g. GitHub Pages) can lazy-load it when backend /api/* is absent.
       {
-        name: 'copy-unbundled-src-assets',
+        name: 'copy-static-offline-phrase-index',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) {
             return;
           }
           const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
           const srcPhraseIndex = path.resolve(__dirname, 'src/server/zhuyinPhraseIndex.json');
           const distPhraseIndex = path.resolve(distDir, 'zhuyinPhraseIndex.json');
           if (fs.existsSync(distDir) && fs.existsSync(srcPhraseIndex)) {

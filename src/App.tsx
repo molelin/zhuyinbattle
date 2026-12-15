@@ -431,7 +431,7 @@ export default function App() {
   }
 
   if (screen === 'multiplayer' && mp.room && mp.battle && mp.room.status !== 'lobby') {
-    const isHost = mp.room.hostPlayerId === playerId;
+    const isHost = mp.room.hostPlayerId === mp.effectivePlayerId;
     return (
       <>
         <BattleArena
@@ -792,7 +792,7 @@ export default function App() {
         {screen === 'multiplayer' && (
           <MultiplayerHubView
             mp={mp}
-            playerId={playerId}
+            playerId={mp.effectivePlayerId}
             nickname={nickname}
             equippedTitleId={achievements.profile.equippedTitleId}
             equippedPoolSkinId={achievements.profile.equippedPoolSkinId}

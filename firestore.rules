@@ -1,0 +1,256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 6 && code.matches('^[0-9]{4,6}$');
+    }
+
+    function isValidDictSettings(d) {
+      return d is map
+        && d.keys().hasAll(['general', 'bible', 'idiom'])
+        && d.keys().hasOnly(['general', 'bible', 'idiom'])
+        && d.general is bool
+        && d.bible is bool
+        && d.idiom is bool
+        && (d.general || d.bible || d.idiom);
+    }
+
+    function isValidSlot(slot) {
+      return slot is map
+        && slot.keys().hasAll(['id', 'playerId', 'name', 'isBot', 'jobId', 'team', 'ready', 'connected'])
+        && slot.keys().hasOnly(['id', 'playerId', 'name', 'titleId', 'isBot', 'jobId', 'team', 'ready', 'connected'])
+        && isValidId(slot.id)
+        && isValidId(slot.playerId)
+        && slot.name is string && slot.name.size() >= 1 && slot.name.size() <= 24
+        && (!('titleId' in slot) || (slot.titleId is string && slot.titleId.size() >= 1 && slot.titleId.size() <= 40))
+        && slot.isBot is bool
+        && slot.jobId in ['warrior', 'scholar', 'cleric', 'hunter', 'thief', 'bard']
+        && slot.team in ['party', 'red', 'blue']
+        && slot.ready is bool
+        && slot.connected is bool;
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data is map
+        && data.keys().hasAll([
+          'code', 'name', 'mode', 'stageId', 'dictSettings',
+          'hostUid', 'memberUids', 'slots', 'status', 'isPublic',
+          'battle', 'lastWordFeedback', 'stateVersion', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'name', 'mode', 'stageId', 'dictSettings',
+          'hostUid', 'memberUids', 'slots', 'status', 'isPublic',
+          'battle', 'lastWordFeedback', 'stateVersion', 'createdAt', 'updatedAt'
+        ])
+        && isValidRoomCode(data.code)
+        && data.code == roomCode
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.mode in ['coop', 'pvp']
+        && data.stageId in ['ancient_forest', 'ember_ruins', 'astral_sanctum']
+        && isValidDictSettings(data.dictSettings)
+        && isValidId(data.hostUid)
+        && data.memberUids is list
+        && data.memberUids.size() >= 1 && data.memberUids.size() <= 4
+        && data.memberUids[0] is string && isValidId(data.memberUids[0])
+        && data.slots is list
+        && data.slots.size() >= 1 && data.slots.size() <= 4
+        && isValidSlot(data.slots[0])
+        && data.status in ['lobby', 'battle', 'finished', 'closed']
+        && data.isPublic is bool
+        && (data.battle == null || data.battle is map)
+        && (data.lastWordFeedback == null || data.lastWordFeedback is map)
+        && data.stateVersion is int && data.stateVersion >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActionPayload(p) {
+      return p is map
+        && p.keys().hasOnly(['jobId', 'team', 'word', 'verifiedWord', 'targetId', 'skillId'])
+        && (!('jobId' in p) || p.jobId in ['warrior', 'scholar', 'cleric', 'hunter', 'thief', 'bard'])
+        && (!('team' in p) || p.team in ['red', 'blue'])
+        && (!('word' in p) || (p.word is string && p.word.size() >= 1 && p.word.size() <= 16))
+        && (!('verifiedWord' in p) || p.verifiedWord is map)
+        && (!('targetId' in p) || (p.targetId is string && p.targetId.size() >= 1 && p.targetId.size() <= 64))
+        && (!('skillId' in p) || (p.skillId is string && p.skillId.size() >= 1 && p.skillId.size() <= 64));
+    }
+
+    function isValidRoomAction(data, roomCode, actionId) {
+      return data is map
+        && data.keys().hasAll(['id', 'roomCode', 'actorUid', 'type', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['id', 'roomCode', 'actorUid', 'type', 'payload', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == actionId
+        && isValidRoomCode(data.roomCode)
+        && data.roomCode == roomCode
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.type in [
+          'select_job', 'toggle_team', 'toggle_ready',
+          'submit_word', 'cast_skill', 'redraw_pool', 'toggle_pause'
+        ]
+        && isValidActionPayload(data.payload)
+        && data.createdAt is timestamp;
+    }
+
+    // ==================== ROOMS COLLECTION ====================
+    match /rooms/{roomCode} {
+      // Secure single-document read (closed rooms always enforce isPublic == false)
+      allow get: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && (
+          resource == null
+          || existing().isPublic == true
+          || request.auth.uid in existing().memberUids
+        );
+
+      // Pillar 8: Secure List Query — explicitly enforces resource.data boundaries
+      allow list: if isVerifiedUser()
+        && (
+          resource.data.isPublic == true
+          || request.auth.uid in resource.data.memberUids
+        );
+
+      // Create: Host must be request.auth.uid, start in 'lobby', server timestamps enforced
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().slots.size() == 1
+        && incoming().slots[0].playerId == request.auth.uid
+        && incoming().slots[0].isBot == false
+        && incoming().status == 'lobby'
+        && incoming().battle == null
+        && incoming().lastWordFeedback == null
+        && incoming().stateVersion == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Update: Validation blueprint first + terminal state lock ('closed') + Action-Based Tiers
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && existing().status != 'closed'
+        && incoming().code == existing().code
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1 (Host): Lobby settings, bot management, member sync, battle progression, or closing room
+          (
+            existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'mode', 'stageId', 'dictSettings', 'memberUids',
+              'slots', 'status', 'isPublic', 'battle', 'lastWordFeedback',
+              'stateVersion', 'updatedAt'
+            ])
+            && incoming().stateVersion >= existing().stateVersion
+            && (incoming().status != 'closed' || incoming().isPublic == false)
+          )
+          // Tier 2 (Guest Action: Join open lobby room with <= 4 seats; appended slot must belong to caller)
+          || (
+            existing().status == 'lobby'
+            && existing().isPublic == true
+            && !(request.auth.uid in existing().memberUids)
+            && existing().slots.size() < 4
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'slots', 'updatedAt'])
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && request.auth.uid in incoming().memberUids
+            && incoming().slots.size() == existing().slots.size() + 1
+            && isValidSlot(incoming().slots[existing().slots.size()])
+            && incoming().slots[existing().slots.size()].playerId == request.auth.uid
+            && incoming().slots[existing().slots.size()].isBot == false
+          )
+          // Tier 2 (Guest Action: Leave room)
+          || (
+            existing().hostUid != request.auth.uid
+            && request.auth.uid in existing().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'slots', 'updatedAt'])
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && existing().memberUids.hasAll(incoming().memberUids)
+            && !(request.auth.uid in incoming().memberUids)
+            && incoming().slots.size() == existing().slots.size() - 1
+          )
+        );
+
+      // Delete: Only the host may delete their room document
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && existing().hostUid == request.auth.uid;
+
+      // ==================== ROOM ACTIONS SUBCOLLECTION ====================
+      match /actions/{actionId} {
+        // Pillar 1 (Master Gate): Must be a current member of the parent room
+        function parentRoom() {
+          return get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+        }
+
+        function isParentMember() {
+          return exists(/databases/$(database)/documents/rooms/$(roomCode))
+            && request.auth.uid in parentRoom().memberUids;
+        }
+
+        function isParentHost() {
+          return exists(/databases/$(database)/documents/rooms/$(roomCode))
+            && parentRoom().hostUid == request.auth.uid;
+        }
+
+        allow get: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(actionId)
+          && isParentMember();
+
+        allow list: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isParentMember();
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(actionId)
+          && isValidRoomAction(incoming(), roomCode, actionId)
+          && incoming().createdAt == request.time
+          && isParentMember()
+          && parentRoom().status != 'closed';
+
+        // Actions are immutable once queued
+        allow update: if false;
+
+        // Only room host (or actor) may clean up processed actions
+        allow delete: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(actionId)
+          && (isParentHost() || existing().actorUid == request.auth.uid);
+      }
+    }
+  }
+}

@@ -9,12 +9,17 @@ import statusBurnRaw from '../assets/vfx/status_burn.png';
 import statusBuffAtkRaw from '../assets/vfx/status_buff_atk.png';
 import statusDebuffDefRaw from '../assets/vfx/status_debuff_def.png';
 
-export const TITLE_VISTA_IMAGE = '/src/assets/images/hd2d_title_vista_1797212870907.jpg';
+import titleVistaImg from '../assets/images/hd2d_title_vista_1797212870907.jpg';
+import ancientForestImg from '../assets/images/hd2d_ancient_forest_1797212874135.jpg';
+import emberRuinsImg from '../assets/images/hd2d_ember_ruins_1797212873422.jpg';
+import astralSanctumImg from '../assets/images/hd2d_astral_sanctum_1797212872905.jpg';
+
+export const TITLE_VISTA_IMAGE = titleVistaImg;
 
 export const STAGE_BACKDROPS: Record<StageId, string> = {
-  ancient_forest: '/src/assets/images/hd2d_ancient_forest_1797212874135.jpg',
-  ember_ruins: '/src/assets/images/hd2d_ember_ruins_1797212873422.jpg',
-  astral_sanctum: '/src/assets/images/hd2d_astral_sanctum_1797212872905.jpg',
+  ancient_forest: ancientForestImg,
+  ember_ruins: emberRuinsImg,
+  astral_sanctum: astralSanctumImg,
 };
 
 export const STAGE_FALLBACK_GRADIENTS: Record<StageId, string> = {
