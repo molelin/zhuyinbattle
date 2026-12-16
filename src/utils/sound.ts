@@ -307,6 +307,148 @@ class RetroSoundEngine {
     });
     this.tone(1567.98, 0.38, 'sine', 0.07, 0.44);
   }
+
+  /**
+   * Warm filtered orchestral voice helper for lush string / brass / choir swells.
+   */
+  private symphonyVoice(opts: {
+    freq: number;
+    duration: number;
+    delay?: number;
+    type?: OscillatorType;
+    detuneCents?: number;
+    gainPeak?: number;
+    attack?: number;
+    filterStartHz?: number;
+    filterPeakHz?: number;
+    filterEndHz?: number;
+  }) {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const {
+      freq,
+      duration,
+      delay = 0,
+      type = 'sawtooth',
+      detuneCents = 0,
+      gainPeak = 0.06,
+      attack = 0.12,
+      filterStartHz = 650,
+      filterPeakHz = 2200,
+      filterEndHz = 900,
+    } = opts;
+
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (detuneCents !== 0) {
+      osc.detune.setValueAtTime(detuneCents, now);
+    }
+
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(0.9, now);
+    filter.frequency.setValueAtTime(filterStartHz, now);
+    filter.frequency.linearRampToValueAtTime(filterPeakHz, now + Math.min(attack * 1.4, duration * 0.45));
+    filter.frequency.exponentialRampToValueAtTime(Math.max(120, filterEndHz), now + duration);
+
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(attack, duration * 0.45));
+    gain.gain.setValueAtTime(gainPeak * 0.88, now + Math.max(attack, duration * 0.52));
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + duration + 0.04);
+  }
+
+  /**
+   * Sacred Symphony (神聖交響樂):
+   * Played when the player lands a verified Chinese Union Version Bible word (e.g. 「聖經」「哈利路亞」).
+   * Layers cathedral organ/strings D-major bloom + celestial harp arpeggio + heroic brass motif + shimmering bell halo.
+   */
+  public playBibleSymphony() {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+
+    // 1. Warm Cathedral Organ & Strings Foundation (D Major: D3, A3, D4, F#4, A4)
+    const padNotes = [
+      { freq: 146.83, gain: 0.085, detune: -4 }, // D3 bass cello/organ pedal
+      { freq: 220.0, gain: 0.06, detune: 5 },    // A3
+      { freq: 293.66, gain: 0.062, detune: -6 }, // D4
+      { freq: 369.99, gain: 0.058, detune: 6 },  // F#4
+      { freq: 440.0, gain: 0.055, detune: -5 },  // A4
+      { freq: 587.33, gain: 0.045, detune: 7 },  // D5 angelic choir top
+    ];
+    for (const p of padNotes) {
+      this.symphonyVoice({
+        freq: p.freq,
+        duration: 1.32,
+        delay: 0.02,
+        type: 'sawtooth',
+        detuneCents: p.detune,
+        gainPeak: p.gain,
+        attack: 0.16,
+        filterStartHz: 520,
+        filterPeakHz: 2450,
+        filterEndHz: 780,
+      });
+      this.symphonyVoice({
+        freq: p.freq,
+        duration: 1.36,
+        delay: 0.02,
+        type: 'triangle',
+        detuneCents: -p.detune,
+        gainPeak: p.gain * 0.72,
+        attack: 0.14,
+        filterStartHz: 900,
+        filterPeakHz: 2800,
+        filterEndHz: 1100,
+      });
+    }
+
+    // 2. Radiant Celestial Harp Arpeggio sweeping heavenward (D4 -> D6)
+    const harpScale = [293.66, 369.99, 440.0, 587.33, 659.25, 739.99, 880.0, 1174.66];
+    harpScale.forEach((freq, idx) => {
+      const delay = idx * 0.044;
+      this.tone(freq, 0.42, 'triangle', 0.082, delay);
+      this.tone(freq * 2, 0.24, 'sine', 0.028, delay + 0.008);
+    });
+
+    // 3. Triumphant Sacred Brass Fanfare Motif (A4 -> D5 -> F#5 -> A5)
+    const brassMotif = [
+      { freq: 440.0, delay: 0.08, dur: 0.22, gain: 0.062 },
+      { freq: 587.33, delay: 0.22, dur: 0.24, gain: 0.068 },
+      { freq: 739.99, delay: 0.36, dur: 0.28, gain: 0.072 },
+      { freq: 880.0, delay: 0.5, dur: 0.78, gain: 0.078 },
+    ];
+    for (const b of brassMotif) {
+      this.symphonyVoice({
+        freq: b.freq,
+        duration: b.dur,
+        delay: b.delay,
+        type: 'sawtooth',
+        detuneCents: 3,
+        gainPeak: b.gain,
+        attack: 0.055,
+        filterStartHz: 950,
+        filterPeakHz: 3200,
+        filterEndHz: 1450,
+      });
+    }
+
+    // 4. Shimmering Cathedral Bell Chime Halo on resolution (D6 + A6 + F#6)
+    this.tone(1174.66, 0.85, 'sine', 0.065, 0.48);
+    this.tone(1179.5, 0.82, 'sine', 0.04, 0.49);
+    this.tone(1479.98, 0.72, 'sine', 0.042, 0.54);
+    this.tone(1760.0, 0.78, 'sine', 0.045, 0.58);
+  }
 }
 
 export const sound = new RetroSoundEngine();

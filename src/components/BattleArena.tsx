@@ -641,7 +641,19 @@ export function BattleArena({
       scheduleHitReactionClear(hitTarget.id, now, dur);
     }
 
-    if (ev.triggeredBreak) {
+    const isBibleWord = Boolean(orb.isBible);
+
+    if (isBibleWord) {
+      sound.playBibleSymphony();
+      if (ev.triggeredBreak) {
+        setStageShakeStyle('break');
+        setStageShakeKey((k) => k + 1);
+        sound.playBreak();
+      } else if (ev.isCrit) {
+        setStageShakeStyle('break');
+        setStageShakeKey((k) => k + 1);
+      }
+    } else if (ev.triggeredBreak) {
       setStageShakeStyle('break');
       setStageShakeKey((k) => k + 1);
       sound.playBreak();
@@ -657,7 +669,7 @@ export function BattleArena({
 
     setTimeout(() => {
       setWordVfxList((prev) => prev.filter((item) => item.id !== orb.id));
-    }, 820);
+    }, isBibleWord ? 1520 : 820);
   }, [battle.lastWordEvent, battle.combatants, battle.recentFloatingEvents, myCombatantId]);
 
   // Trigger anchored pixel VFX bursts for Heal, Poison DoT, Burn DoT, and DEF Down floating events

@@ -73,6 +73,7 @@ export interface ActiveWordVfx {
   triggeredBreak: boolean;
   isBible: boolean;
   isIdiom: boolean;
+  bibleRef?: string;
 }
 
 export interface ActiveSkillVfx {
@@ -198,9 +199,207 @@ export function deriveWordVfx(
     isCrit: Boolean(ev.isCrit),
     hitWeakness: ev.hitWeakness,
     triggeredBreak: ev.triggeredBreak,
-    isBible: ev.category === 'bible' || Boolean(ev.isBibleAndIdiom),
+    isBible: ev.category === 'bible' || Boolean(ev.isBibleAndIdiom) || Boolean(ev.bibleRef),
     isIdiom: ev.category === 'idiom' || Boolean(ev.isBibleAndIdiom),
+    bibleRef: ev.bibleRef,
   };
+}
+
+const BIBLE_HOLY_MOTES = [
+  { left: '16%', bottom: '18%', size: 6, delay: '40ms', drift: '-10px' },
+  { left: '24%', bottom: '28%', size: 5, delay: '160ms', drift: '12px' },
+  { left: '35%', bottom: '22%', size: 4, delay: '90ms', drift: '-8px' },
+  { left: '48%', bottom: '16%', size: 7, delay: '220ms', drift: '10px' },
+  { left: '58%', bottom: '30%', size: 5, delay: '110ms', drift: '-12px' },
+  { left: '66%', bottom: '20%', size: 8, delay: '30ms', drift: '14px' },
+  { left: '72%', bottom: '34%', size: 6, delay: '180ms', drift: '-14px' },
+  { left: '78%', bottom: '18%', size: 9, delay: '60ms', drift: '10px' },
+  { left: '82%', bottom: '28%', size: 6, delay: '240ms', drift: '-8px' },
+  { left: '86%', bottom: '22%', size: 7, delay: '130ms', drift: '12px' },
+  { left: '74%', bottom: '12%', size: 5, delay: '290ms', drift: '-6px' },
+  { left: '80%', bottom: '40%', size: 6, delay: '200ms', drift: '8px' },
+] as const;
+
+/**
+ * Unique Golden Holy Light Spectacle (金色聖光特效) triggered on every verified Bible word.
+ */
+function BibleHolyLightVfx({
+  orb,
+  hasTopHud,
+  showBanner,
+}: {
+  orb: ActiveWordVfx;
+  hasTopHud: boolean;
+  showBanner: boolean;
+}) {
+  const targetAnchor = orb.direction === 'right' ? 'right-[19%]' : 'left-[19%]';
+  const targetLeftPct = orb.direction === 'right' ? '81%' : '19%';
+  const flankA = orb.direction === 'right' ? '73%' : '27%';
+  const flankB = orb.direction === 'right' ? '88%' : '12%';
+  const casterBlessPct = orb.direction === 'right' ? '22%' : '78%';
+
+  return (
+    <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
+      {/* 1. Warm Cathedral Golden Sanctuary Wash */}
+      <div
+        className="absolute inset-0 animate-bible-wash"
+        style={{
+          background:
+            orb.direction === 'right'
+              ? 'radial-gradient(ellipse 68% 72% at 78% 32%, rgba(254, 249, 195, 0.44) 0%, rgba(250, 204, 21, 0.2) 42%, rgba(217, 119, 6, 0.06) 72%, transparent 100%)'
+              : 'radial-gradient(ellipse 68% 72% at 22% 32%, rgba(254, 249, 195, 0.44) 0%, rgba(250, 204, 21, 0.2) 42%, rgba(217, 119, 6, 0.06) 72%, transparent 100%)',
+        }}
+      />
+
+      {/* 2. Descending Golden Cathedral God-Ray Pillars */}
+      <div
+        className="absolute inset-y-0 w-36 sm:w-44 origin-top animate-bible-godray"
+        style={{
+          left: targetLeftPct,
+          background:
+            'linear-gradient(90deg, transparent 0%, rgba(245,158,11,0.38) 18%, rgba(253,224,71,0.82) 38%, rgba(255,255,255,0.98) 50%, rgba(253,224,71,0.82) 62%, rgba(245,158,11,0.38) 82%, transparent 100%)',
+          filter: 'drop-shadow(0 0 28px rgba(250,204,21,0.92))',
+        }}
+      />
+      <div
+        className="absolute inset-y-0 w-14 sm:w-20 origin-top animate-bible-godray"
+        style={{
+          left: flankA,
+          animationDelay: '75ms',
+          background:
+            'linear-gradient(90deg, transparent 0%, rgba(250,204,21,0.45) 35%, rgba(254,249,195,0.86) 50%, rgba(250,204,21,0.45) 65%, transparent 100%)',
+        }}
+      />
+      <div
+        className="absolute inset-y-0 w-12 sm:w-16 origin-top animate-bible-godray"
+        style={{
+          left: flankB,
+          animationDelay: '130ms',
+          background:
+            'linear-gradient(90deg, transparent 0%, rgba(250,204,21,0.4) 35%, rgba(254,249,195,0.8) 50%, rgba(250,204,21,0.4) 65%, transparent 100%)',
+        }}
+      />
+      {/* Gentle blessing shaft illuminating the chanting hero */}
+      <div
+        className="absolute inset-y-0 w-20 sm:w-24 origin-top animate-bible-godray"
+        style={{
+          left: casterBlessPct,
+          animationDelay: '40ms',
+          background:
+            'linear-gradient(90deg, transparent 0%, rgba(253,224,71,0.22) 35%, rgba(254,249,195,0.46) 50%, rgba(253,224,71,0.22) 65%, transparent 100%)',
+        }}
+      />
+
+      {/* 3. Spinning Sacred Halo Sigil & Golden Cross Flare at Target Zone */}
+      <div className={`absolute top-1/2 -translate-y-1/2 ${targetAnchor}`}>
+        <svg
+          width="230"
+          height="230"
+          viewBox="0 0 230 230"
+          fill="none"
+          className="absolute left-1/2 top-1/2 animate-bible-halo"
+          style={{ filter: 'drop-shadow(0 0 18px rgba(250,204,21,0.92))' }}
+        >
+          <circle cx="115" cy="115" r="96" stroke="#fde047" strokeWidth="2.5" strokeDasharray="10 6" opacity="0.92" />
+          <circle cx="115" cy="115" r="76" stroke="#fef9c3" strokeWidth="2" opacity="0.88" />
+          <polygon
+            points="115,24 134,96 206,115 134,134 115,206 96,134 24,115 96,96"
+            fill="rgba(254, 240, 138, 0.2)"
+            stroke="#facc15"
+            strokeWidth="2.2"
+          />
+          <polygon
+            points="115,44 128,102 186,115 128,128 115,186 102,128 44,115 102,102"
+            fill="rgba(255, 255, 255, 0.24)"
+            stroke="#fef9c3"
+            strokeWidth="1.5"
+          />
+        </svg>
+
+        {/* Radiant Holy Cross Flare */}
+        <svg
+          width="170"
+          height="170"
+          viewBox="0 0 170 170"
+          fill="none"
+          className="absolute left-1/2 top-1/2 animate-bible-cross"
+          style={{ filter: 'drop-shadow(0 0 24px #fde047)' }}
+        >
+          <rect x="79" y="10" width="12" height="150" rx="6" fill={`url(#bibleCrossVert_${orb.id})`} />
+          <rect x="24" y="58" width="122" height="12" rx="6" fill={`url(#bibleCrossHoriz_${orb.id})`} />
+          <circle cx="85" cy="64" r="16" fill="#ffffff" opacity="0.92" />
+          <defs>
+            <linearGradient id={`bibleCrossVert_${orb.id}`} x1="85" y1="10" x2="85" y2="160" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#fef9c3" stopOpacity="0.15" />
+              <stop offset="38%" stopColor="#ffffff" />
+              <stop offset="65%" stopColor="#fde047" />
+              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.1" />
+            </linearGradient>
+            <linearGradient id={`bibleCrossHoriz_${orb.id}`} x1="24" y1="64" x2="146" y2="64" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#fde047" stopOpacity="0.15" />
+              <stop offset="50%" stopColor="#ffffff" />
+              <stop offset="100%" stopColor="#fde047" stopOpacity="0.15" />
+            </linearGradient>
+          </defs>
+        </svg>
+
+        {/* Dual Expanding Golden Shockwaves */}
+        <div
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-40 h-40 rounded-full border-4 border-[#fde047] animate-heavy-shockwave"
+          style={{ boxShadow: '0 0 36px rgba(250,204,21,0.9)' }}
+        />
+        <div
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-32 rounded-full border-2 border-[#fef9c3] animate-heavy-shockwave"
+          style={{ animationDelay: '130ms' }}
+        />
+      </div>
+
+      {/* 4. Ascending Golden Holy Light Motes */}
+      {BIBLE_HOLY_MOTES.map((m, idx) => (
+        <span
+          key={idx}
+          className="absolute animate-bible-mote"
+          style={
+            {
+              left: orb.direction === 'right' ? m.left : `${100 - parseFloat(m.left)}%`,
+              bottom: m.bottom,
+              width: `${m.size}px`,
+              height: `${m.size}px`,
+              animationDelay: m.delay,
+              background: idx % 3 === 0 ? '#ffffff' : '#fef08a',
+              boxShadow: '0 0 12px #facc15, 0 0 22px rgba(254, 240, 138, 0.85)',
+              '--bible-drift': m.drift,
+            } as CSSProperties
+          }
+        />
+      ))}
+
+      {/* 5. Sacred Proclamation Banner */}
+      {showBanner && (
+        <div
+          className={`absolute left-1/2 z-30 animate-bible-banner ${
+            hasTopHud ? 'top-[5.9rem] sm:top-[6.2rem]' : 'top-3'
+          }`}
+        >
+          <div className="px-4 sm:px-5 py-1.5 rounded-md border border-[#fde047] bg-gradient-to-r from-[#2c1f08]/95 via-[#4a330c]/95 to-[#2c1f08]/95 shadow-[0_0_32px_rgba(250,204,21,0.58)] flex items-center gap-2 whitespace-nowrap">
+            <span className="text-[#fef08a] text-xs sm:text-sm font-black">✦</span>
+            <span className="text-[11px] sm:text-xs font-semibold tracking-[0.14em] text-[#fde68a]">
+              聖光詠唱
+            </span>
+            <span className="font-display font-black text-sm sm:text-base text-white tracking-wider">
+              【{orb.word}】
+            </span>
+            {orb.bibleRef && (
+              <span className="text-[11px] font-medium text-[#fef08a]/90 border-l border-[#e0b354]/45 pl-2">
+                {orb.bibleRef}
+              </span>
+            )}
+            <span className="text-[#fef08a] text-xs sm:text-sm font-black">✦</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ParticleBurst({
@@ -1168,8 +1367,17 @@ export function BattleStageVfx({
               <BasicAttackProjectile jobId={orb.actorJobId} direction={orb.direction} />
             </div>
 
+            {/* Unique Golden Holy Light Spectacle on Verified Bible Words */}
+            {orb.isBible && (
+              <BibleHolyLightVfx
+                orb={orb}
+                hasTopHud={hasTopHud}
+                showBanner={!skillVfx}
+              />
+            )}
+
             {/* Brief Luminous Screen Flash on Critical Word Hit */}
-            {orb.isCrit && (
+            {orb.isCrit && !orb.isBible && (
               <div
                 aria-hidden="true"
                 className="absolute inset-0 bg-radial from-[#fef08a]/55 via-[#ef4444]/18 to-transparent animate-vfx-crit-flash"
@@ -1184,28 +1392,34 @@ export function BattleStageVfx({
             >
               <div
                 className={`absolute left-1/2 top-1/2 ${
-                  orb.isCrit
+                  orb.isCrit || orb.isBible
                     ? 'w-32 h-32 sm:w-40 sm:h-40 animate-vfx-hit-crit'
                     : 'w-22 h-22 sm:w-28 sm:h-28 animate-vfx-hit-normal'
                 }`}
               >
                 <ChromaCombatVfxImg
-                  assetKey={orb.isCrit ? 'hit_crit' : 'hit_normal'}
+                  assetKey={orb.isCrit || orb.isBible ? 'hit_crit' : 'hit_normal'}
                   className="w-full h-full"
                   style={{
-                    filter: orb.isCrit
-                      ? 'drop-shadow(0 0 22px rgba(250,204,21,0.95))'
-                      : 'drop-shadow(0 0 10px rgba(254,240,138,0.8))',
+                    filter:
+                      orb.isCrit || orb.isBible
+                        ? 'drop-shadow(0 0 24px rgba(250,204,21,0.98))'
+                        : 'drop-shadow(0 0 10px rgba(254,240,138,0.8))',
                   }}
                 />
               </div>
               <div
                 className={`rounded-full animate-shockwave ${
-                  orb.isCrit || orb.hitWeakness ? 'w-32 h-32 border-4 border-[#facc15]' : 'w-20 h-20 border-2'
+                  orb.isCrit || orb.hitWeakness || orb.isBible
+                    ? 'w-32 h-32 border-4 border-[#facc15]'
+                    : 'w-20 h-20 border-2'
                 }`}
-                style={orb.isCrit || orb.hitWeakness ? undefined : { borderColor: jobAccent }}
+                style={orb.isCrit || orb.hitWeakness || orb.isBible ? undefined : { borderColor: jobAccent }}
               />
-              <ParticleBurst color={orb.isCrit || orb.hitWeakness ? '#facc15' : jobAccent} count={orb.isCrit || orb.hitWeakness ? 8 : 5} />
+              <ParticleBurst
+                color={orb.isCrit || orb.hitWeakness || orb.isBible ? '#facc15' : jobAccent}
+                count={orb.isBible ? 12 : orb.isCrit || orb.hitWeakness ? 8 : 5}
+              />
             </div>
           </div>
         );
