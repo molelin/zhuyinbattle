@@ -315,14 +315,14 @@ export const STAGES: Record<StageId, StageDefinition> = {
     name: '幽暗古林',
     subtitle: 'Ancient Whispering Woods',
     difficulty: '普通',
-    description: '單一首領試煉！在 3 分鐘內以連續注音組詞擊破古樹王護盾，提防半血後的劇毒孢子風暴。',
+    description: '單一首領試煉！在 4 分鐘內以連續注音組詞擊破古樹王護盾，提防半血後的劇毒孢子風暴。',
     boss: {
       key: 'forest_treant',
       name: '苔蘚古樹王',
       title: '古林守衛首領',
       baseHp: 1500,
-      baseAtk: 34,
-      atbRatePerSec: 9.2, // ~10.8s per attack in Phase 1, ~8.6s in Phase 2
+      baseAtk: 32,
+      atbRatePerSec: 9.0, // ~11.1s per attack in Phase 1
       baseShields: 4,
       weaknessCount: 4,
       preferredInitials: ['ㄏ', 'ㄐ', 'ㄇ', 'ㄉ', 'ㄍ'],
@@ -345,14 +345,14 @@ export const STAGES: Record<StageId, StageDefinition> = {
     name: '灰燼遺跡',
     subtitle: 'Emberstone Temple Ruins',
     difficulty: '進階',
-    description: '熾熱神殿中的單一巨龍首領！攻勢凌厲且半血重鑄高護盾，考驗破防打斷龍息詠唱的默契。',
+    description: '熾熱神殿中的單一巨龍首領！攻勢凌厲且半血重鑄高護盾，在 4 分鐘內掌握破防打斷龍息詠唱的節奏。',
     boss: {
       key: 'ember_drake',
       name: '熾焰石像龍',
       title: '灰燼霸主',
-      baseHp: 1950,
-      baseAtk: 42,
-      atbRatePerSec: 10.6, // ~9.4s per attack in Phase 1, ~7.5s in Phase 2
+      baseHp: 1850,
+      baseAtk: 32,
+      atbRatePerSec: 9.6, // ~10.4s per attack in Phase 1
       baseShields: 5,
       weaknessCount: 4,
       preferredInitials: ['ㄌ', 'ㄕ', 'ㄔ', 'ㄑ', 'ㄆ'],
@@ -364,8 +364,8 @@ export const STAGES: Record<StageId, StageDefinition> = {
       ],
       phase2Intents: [
         { name: '焚城龍息（全體）', target: 'all', powerMultiplier: 1.0, phase2Only: true },
-        { name: '熔核爆裂（單體）', target: 'single', powerMultiplier: 1.35, phase2Only: true },
-        { name: '紅蓮烈焰（全體）', target: 'all', powerMultiplier: 0.94, phase2Only: true },
+        { name: '熔核爆裂（單體）', target: 'single', powerMultiplier: 1.32, phase2Only: true },
+        { name: '紅蓮烈焰（全體）', target: 'all', powerMultiplier: 0.92, phase2Only: true },
       ],
     },
   },
@@ -375,14 +375,14 @@ export const STAGES: Record<StageId, StageDefinition> = {
     name: '星辰聖殿',
     subtitle: 'Astral Cathedral Sanctum',
     difficulty: '史詩',
-    description: '直面吞噬言語的聖殿終極巨像！高速行動條與半血弱點重寫，全力在 3 分鐘內解放極限詞彙火力！',
+    description: '直面吞噬言語的聖殿終極巨像！高速行動條與半血弱點重寫，全力在 4 分鐘內解放極限詞彙火力！',
     boss: {
       key: 'astral_archon',
       name: '星界律法巨像',
       title: '聖殿終極首領',
-      baseHp: 2400,
-      baseAtk: 48,
-      atbRatePerSec: 11.8, // ~8.5s per attack in Phase 1, ~6.8s in Phase 2
+      baseHp: 2080,
+      baseAtk: 36,
+      atbRatePerSec: 10.4, // ~9.6s per attack in Phase 1
       baseShields: 6,
       weaknessCount: 4,
       preferredInitials: ['ㄐ', 'ㄓ', 'ㄕ', 'ㄅ', 'ㄉ'],
@@ -393,9 +393,9 @@ export const STAGES: Record<StageId, StageDefinition> = {
         { name: '聖殿鎮壓（單體）', target: 'single', powerMultiplier: 1.2 },
       ],
       phase2Intents: [
-        { name: '審判星雨（全體）', target: 'all', powerMultiplier: 1.05, phase2Only: true },
-        { name: '虛空裂解（單體）', target: 'single', powerMultiplier: 1.4, phase2Only: true },
-        { name: '星穹終末波（全體）', target: 'all', powerMultiplier: 1.0, phase2Only: true },
+        { name: '審判星雨（全體）', target: 'all', powerMultiplier: 1.02, phase2Only: true },
+        { name: '虛空裂解（單體）', target: 'single', powerMultiplier: 1.35, phase2Only: true },
+        { name: '星穹終末波（全體）', target: 'all', powerMultiplier: 0.98, phase2Only: true },
       ],
     },
   },
@@ -424,21 +424,21 @@ export const BOSS_PARTY_SCALING: Record<1 | 2 | 3 | 4, BossPartyScaling> = {
   1: {
     partySize: 1,
     tierLabel: '單人試煉',
-    hpMultiplier: 0.92,
-    atkMultiplier: 0.76,
-    atbSpeedMultiplier: 0.84,
-    phase2AtbMultiplier: 1.18,
-    shieldBonus: 0,
+    hpMultiplier: 0.68,
+    atkMultiplier: 0.62,
+    atbSpeedMultiplier: 0.74,
+    phase2AtbMultiplier: 1.14,
+    shieldBonus: -1,
     phase2ShieldBonus: 1,
     breakDurationMs: 10_000,
-    aoeIntentWeight: 0.6,
-    summary: '單人節奏較緩和，破防窗口長達 10 秒，且每次破防自動回氣 15% HP。',
+    aoeIntentWeight: 0.55,
+    summary: '單人節奏緩和，限時 4 分鐘，護盾減少 1 層且每次破防自動回氣 22% HP。',
   },
   2: {
     partySize: 2,
     tierLabel: '雙人協作',
-    hpMultiplier: 1.78,
-    atkMultiplier: 0.98,
+    hpMultiplier: 1.58,
+    atkMultiplier: 0.92,
     atbSpeedMultiplier: 1.0,
     phase2AtbMultiplier: 1.24,
     shieldBonus: 2,
@@ -485,7 +485,7 @@ export function getScaledBossPreview(stageId: StageId, partySize: number) {
   const scaling = getBossPartyScaling(partySize);
   const maxHp = Math.round(bp.baseHp * scaling.hpMultiplier);
   const atk = Math.round(bp.baseAtk * scaling.atkMultiplier);
-  const phase1Shields = bp.baseShields + scaling.shieldBonus;
+  const phase1Shields = Math.max(3, bp.baseShields + scaling.shieldBonus);
   const phase2Shields = phase1Shields + scaling.phase2ShieldBonus;
   const phase1AttackIntervalSec = Number(
     (100 / (bp.atbRatePerSec * scaling.atbSpeedMultiplier)).toFixed(1),

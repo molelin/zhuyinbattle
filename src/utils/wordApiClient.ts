@@ -229,6 +229,74 @@ async function tryDirectMoedictLookup(word: string, charLen: number): Promise<Di
   }
 }
 
+// Browser-direct FHL 信望愛和合本聖經 CORS lookup cache (works on GitHub Pages with no backend!)
+interface DirectBibleEntry {
+  status: 'found' | 'not_found' | 'offline';
+  count: number;
+  ref: string;
+  snippet: string;
+}
+const directBibleCache = new Map<string, DirectBibleEntry>();
+
+interface DirectFhlResponse {
+  status?: string;
+  record_count?: number;
+  record?: Array<{
+    chineses?: string;
+    chap?: number | string;
+    sec?: number | string;
+    bible_text?: string;
+  }>;
+}
+
+async function tryDirectFhlBibleLookup(word: string): Promise<DirectBibleEntry> {
+  const cached = directBibleCache.get(word);
+  if (cached) return cached;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2800);
+  try {
+    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=16&gb=0`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return { status: 'offline', count: 0, ref: '', snippet: '' };
+    const data = (await res.json()) as DirectFhlResponse;
+    const records = Array.isArray(data.record) ? data.record : [];
+
+    if (records.length > 0) {
+      const bodyMatch = records.find((r) => {
+        const bodyOnly = String(r.bible_text || '').replace(/【[^】]*】/g, '');
+        return bodyOnly.includes(word);
+      });
+      if (bodyMatch) {
+        const ref =
+          `${bodyMatch.chineses || ''} ${bodyMatch.chap || ''}:${bodyMatch.sec || ''}`.trim() ||
+          '和合本聖經';
+        const snippet = String(bodyMatch.bible_text || '')
+          .replace(/【[^】]*】/g, '')
+          .replace(/\s+/g, '')
+          .trim()
+          .slice(0, 88);
+        const entry: DirectBibleEntry = {
+          status: 'found',
+          count: Math.max(1, data.record_count ?? records.length),
+          ref,
+          snippet,
+        };
+        directBibleCache.set(word, entry);
+        return entry;
+      }
+    }
+
+    const notFound: DirectBibleEntry = { status: 'not_found', count: 0, ref: '', snippet: '' };
+    directBibleCache.set(word, notFound);
+    return notFound;
+  } catch {
+    return { status: 'offline', count: 0, ref: '', snippet: '' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function evaluateAtomicPoolMatchLocal(
   chars: string[],
   wordReadings: string[][],
@@ -402,21 +470,42 @@ async function verifyWordLocalFallback(params: {
     dictDef = chars.length >= 4 ? '台灣繁體常用成語／四字詞（離線詞庫）' : '台灣繁體常用詞彙（離線詞庫）';
   }
 
-  const isBibleFound = Boolean(curatedBibleRef || offlineEntry?.category === 'bible');
-  const bibleStatus: 'found' | 'not_found' | 'offline' = isBibleFound ? 'found' : 'not_found';
-  const bibleRef = curatedBibleRef ?? offlineEntry?.bibleRef ?? '';
-  const bibleSnippet = offlineEntry?.category === 'bible' ? offlineEntry.meaning : '';
+  let isBibleFound = Boolean(curatedBibleRef || offlineEntry?.category === 'bible');
+  let bibleStatus: 'found' | 'not_found' | 'offline' = isBibleFound ? 'found' : 'not_found';
+  let bibleCount = isBibleFound ? 1 : 0;
+  let bibleRef = curatedBibleRef ?? offlineEntry?.bibleRef ?? '';
+  let bibleSnippet = offlineEntry?.category === 'bible' ? offlineEntry.meaning : '';
 
-  // If still unknown locally, try browser-direct Moedict CORS lookup as an extra live boost!
-  if (chars.length >= 2 && nonCjk.length === 0 && dictStatus !== 'found' && !isBibleFound) {
-    const direct = await tryDirectMoedictLookup(normalized, chars.length);
-    if (direct.status === 'found') {
-      dictStatus = 'found';
-      dictDef = direct.def;
-      for (const r of direct.readings) {
-        if (!wordReadings.some((e) => e.join('|') === r.join('|'))) {
-          wordReadings.push(r);
+  // Live browser-direct lookups (Moedict + 信望愛和合本聖經 CORS API) in parallel!
+  // Always check FHL Bible when not yet marked as Bible, even if dictStatus === 'found',
+  // so common words that also appear in 和合本聖經 properly trigger Bible bonuses & VFX.
+  if (chars.length >= 2 && nonCjk.length === 0) {
+    const needMoedict = dictStatus !== 'found';
+    const needFhlBible = !isBibleFound;
+    if (needMoedict || needFhlBible) {
+      const [directDict, directBible] = await Promise.all([
+        needMoedict ? tryDirectMoedictLookup(normalized, chars.length) : Promise.resolve(null),
+        needFhlBible ? tryDirectFhlBibleLookup(normalized) : Promise.resolve(null),
+      ]);
+
+      if (directDict?.status === 'found') {
+        dictStatus = 'found';
+        dictDef = directDict.def;
+        for (const r of directDict.readings) {
+          if (!wordReadings.some((e) => e.join('|') === r.join('|'))) {
+            wordReadings.push(r);
+          }
         }
+      }
+
+      if (directBible?.status === 'found') {
+        isBibleFound = true;
+        bibleStatus = 'found';
+        bibleCount = directBible.count;
+        bibleRef = directBible.ref;
+        bibleSnippet = directBible.snippet;
+      } else if (directBible?.status === 'offline' && !isBibleFound) {
+        bibleStatus = 'offline';
       }
     }
   }
@@ -425,7 +514,7 @@ async function verifyWordLocalFallback(params: {
   const isWordVerified = isDictFound || isBibleFound;
 
   if (chars.length >= 2 && nonCjk.length === 0 && !isWordVerified) {
-    errors.push(`查無此詞：離線台灣詞庫與辭典未收錄「${normalized}」。`);
+    errors.push(`查無此詞：離線台灣詞庫、教育部辭典與和合本聖經皆未收錄「${normalized}」。`);
   }
 
   const isIdiom = chars.length >= 4 && isDictFound;
@@ -492,7 +581,7 @@ async function verifyWordLocalFallback(params: {
     dictStatus,
     dictDef,
     bibleStatus,
-    bibleCount: isBibleFound ? 1 : 0,
+    bibleCount,
     bibleRef,
     bibleSnippet,
     charChecks: matchEval.charChecks,

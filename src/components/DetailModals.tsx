@@ -272,7 +272,7 @@ export function StageDetailModal({
       aria-labelledby="stage-detail-title"
     >
       <div
-        className="hd2d-panel rounded-xl overflow-hidden max-w-lg w-full border-[#e0b354]/55 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+        className="hd2d-panel rounded-xl max-w-lg w-full max-h-[90dvh] overflow-y-auto border-[#e0b354]/55 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Banner */}
@@ -339,7 +339,7 @@ export function StageDetailModal({
                 <div>護盾：{preview.phase1Shields} → 二階 {preview.phase2Shields}</div>
                 <div>攻速：每 {preview.phase1AttackIntervalSec}s</div>
                 <div className="col-span-2 text-[#fde68a]">
-                  破防定身窗口：{(preview.scaling.breakDurationMs / 1000).toFixed(1)} 秒 · 限時 3 分鐘
+                  破防定身窗口：{(preview.scaling.breakDurationMs / 1000).toFixed(1)} 秒 · 限時 4 分鐘
                 </div>
               </div>
               {mode === 'coop' && (

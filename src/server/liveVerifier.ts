@@ -221,7 +221,7 @@ export async function lookupUnionBibleWord(word: string): Promise<BibleCacheEntr
   if (cached) return cached;
 
   try {
-    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=12&gb=0`;
+    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=16&gb=0`;
     const res = await fetchWithTimeout(url, 4000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as FhlBibleResponse;
@@ -250,14 +250,15 @@ export async function lookupUnionBibleWord(word: string): Promise<BibleCacheEntr
       }
     }
 
-    // Check curated Bible book titles & phrases (e.g., 創世記, 五餅二魚)
+    // Check curated Bible book titles, theological terms & phrases (e.g., 創世記, 上帝, 五餅二魚)
     const curatedRef = OFFLINE_BIBLE_TITLES.get(word);
-    if (curatedRef) {
+    const offlineEntry = OFFLINE_WORD_BY_TEXT.get(word);
+    if (curatedRef || offlineEntry?.category === 'bible') {
       const result: BibleCacheEntry = {
         status: 'found',
         count: 1,
-        ref: curatedRef,
-        snippet: OFFLINE_WORD_BY_TEXT.get(word)?.meaning ?? '',
+        ref: curatedRef ?? offlineEntry?.bibleRef ?? '和合本聖經詞彙',
+        snippet: offlineEntry?.meaning ?? '',
       };
       bibleCache.set(word, result);
       return result;

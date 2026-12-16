@@ -9,6 +9,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -351,6 +352,8 @@ export function useMultiplayer(
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushingActionsRef = useRef(false);
   const hostWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const hostPendingMutatorsRef = useRef(0);
+  const submitUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const botSchedulesRef = useRef<Record<string, BotSchedule>>({});
   const lastHostSyncAtRef = useRef(0);
   const autoJoinedCodeRef = useRef<string | null>(null);
@@ -510,21 +513,32 @@ export function useMultiplayer(
           return;
         }
 
+        roomDocRef.current = data;
         setRoomDoc(data);
 
         if (data.status === 'lobby' || !data.battle) {
+          localBattleRef.current = null;
           setLocalBattle(null);
           setWordFeedback(null);
+          if (submitUnlockTimerRef.current) {
+            clearTimeout(submitUnlockTimerRef.current);
+            submitUnlockTimerRef.current = null;
+          }
           setSubmittingWord(false);
           lastAppliedVersionRef.current = data.stateVersion;
         } else if (data.stateVersion > lastAppliedVersionRef.current) {
           lastAppliedVersionRef.current = data.stateVersion;
+          localBattleRef.current = data.battle;
           setLocalBattle((prev) => {
             if (prev && prev.id !== data.battle?.id) {
               setWordFeedback(null);
             }
             return data.battle;
           });
+          if (submitUnlockTimerRef.current) {
+            clearTimeout(submitUnlockTimerRef.current);
+            submitUnlockTimerRef.current = null;
+          }
           setSubmittingWord(false);
           if (data.lastWordFeedback && data.lastWordFeedback.id !== lastFeedbackIdRef.current) {
             lastFeedbackIdRef.current = data.lastWordFeedback.id;
@@ -540,17 +554,30 @@ export function useMultiplayer(
       },
     );
 
-    return unsub;
+    return () => {
+      unsub();
+      if (submitUnlockTimerRef.current) {
+        clearTimeout(submitUnlockTimerRef.current);
+        submitUnlockTimerRef.current = null;
+      }
+    };
   }, [firebaseActive, isVerifiedSignedIn, activeRoomCode, uid, reportFirestoreFailure]);
 
   // ==================== 4. SERIALIZED HOST COMMIT HELPER ====================
   const enqueueHostRoomUpdate = useCallback(
     (code: string, mutator: (current: FirestoreRoomDoc, currentBattle: BattleState | null) => Partial<FirestoreRoomDoc> | null) => {
+      hostPendingMutatorsRef.current += 1;
       hostWriteQueueRef.current = hostWriteQueueRef.current.then(async () => {
-        const cur = roomDocRef.current;
-        if (!cur || cur.code !== code || cur.status === 'closed') return;
-        const patch = mutator(cur, localBattleRef.current ?? cur.battle);
-        if (!patch) return;
+        let patch: Partial<FirestoreRoomDoc> | null = null;
+        let cur: FirestoreRoomDoc | null = null;
+        try {
+          cur = roomDocRef.current;
+          if (!cur || cur.code !== code || cur.status === 'closed') return;
+          patch = mutator(cur, localBattleRef.current ?? cur.battle);
+        } finally {
+          hostPendingMutatorsRef.current = Math.max(0, hostPendingMutatorsRef.current - 1);
+        }
+        if (!cur || !patch) return;
 
         const nextVersion = Math.max(cur.stateVersion, lastAppliedVersionRef.current) + 1;
         const cleanPatch = stripUndefinedDeep({
@@ -788,34 +815,83 @@ export function useMultiplayer(
     // Initialize bot schedules for this battle
     if (isHost) {
       const now = Date.now();
+      let botOrder = 0;
       for (const c of localBattle.combatants) {
         if (c.isBot && !c.isMonster && !botSchedulesRef.current[c.id]) {
           botSchedulesRef.current[c.id] = {
-            nextWordAt: now + 2200 + Math.random() * 2400,
-            nextSkillAt: now + 3500 + Math.random() * 1500,
+            nextWordAt: now + 1500 + botOrder * 1100 + Math.random() * 900,
+            nextSkillAt: now + 2600 + botOrder * 900 + Math.random() * 1000,
           };
+          botOrder += 1;
         }
       }
     }
+
+    // Lightweight deterministic guest visual tick (never runs RNG Boss attacks or fake match endings)
+    const advanceGuestVisualTick = (prev: BattleState, deltaMs: number): BattleState => {
+      const nextTime = Math.max(1000, prev.timeRemainingMs - deltaMs);
+      const nextCombatants = prev.combatants.map((c) => {
+        if (!c.alive) return c;
+        const nextRedrawCd = Math.max(0, c.redrawCooldownMs - deltaMs);
+        const nextBuffs = {
+          ...c.buffs,
+          atkUpMs: Math.max(0, c.buffs.atkUpMs - deltaMs),
+          atkDownMs: Math.max(0, c.buffs.atkDownMs - deltaMs),
+          hasteMs: Math.max(0, c.buffs.hasteMs - deltaMs),
+          guardMs: Math.max(0, c.buffs.guardMs - deltaMs),
+          invincibleMs: Math.max(0, c.buffs.invincibleMs - deltaMs),
+          vulnMs: Math.max(0, c.buffs.vulnMs - deltaMs),
+        };
+        const nextBreakMs = c.isBroken ? Math.max(0, c.breakRemainingMs - deltaMs) : 0;
+        const nextAtb = c.isMonster && !c.isBroken ? Math.min(99, c.atb + 1.5) : c.atb;
+        return {
+          ...c,
+          atb: nextAtb,
+          breakRemainingMs: nextBreakMs,
+          redrawCooldownMs: nextRedrawCd,
+          buffs: nextBuffs,
+        };
+      });
+      return { ...prev, timeRemainingMs: nextTime, combatants: nextCombatants };
+    };
+
+    let accumulatedDeltaMs = 0;
 
     const timer = setInterval(() => {
       const prev = localBattleRef.current;
       if (!prev || prev.status !== 'ongoing' || prev.paused) return;
 
-      let next = advanceBattleTick(prev, TICK_MS);
-      let significantEvent = false;
+      if (!isHost) {
+        const visualNext = advanceGuestVisualTick(prev, TICK_MS);
+        localBattleRef.current = visualNext;
+        setLocalBattle(visualNext);
+        return;
+      }
 
-      if (isHost) {
+      // If a Host/Guest action mutator is queued ahead of us, defer advancing until it lands
+      // so the tick never races or clobbers incoming player words/skills.
+      if (hostPendingMutatorsRef.current > 0) {
+        accumulatedDeltaMs = Math.min(2000, accumulatedDeltaMs + TICK_MS);
+        return;
+      }
+
+      const stepMs = TICK_MS + accumulatedDeltaMs;
+      accumulatedDeltaMs = 0;
+
+      const runHostStep = (baseBattle: BattleState, delta: number) => {
+        let next = advanceBattleTick(baseBattle, delta);
+        let significantEvent = false;
+
         // Check if Boss acted, BREAK changed, phase escalated, or match ended
         if (
-          next.status !== prev.status ||
-          next.bossPhase !== prev.bossPhase ||
-          next.lastAnimation?.timestamp !== prev.lastAnimation?.timestamp
+          next.status !== baseBattle.status ||
+          next.bossPhase !== baseBattle.bossPhase ||
+          next.lastAnimation?.timestamp !== baseBattle.lastAnimation?.timestamp
         ) {
           significantEvent = true;
         }
         if (!significantEvent) {
-          const prevBroken = prev.combatants.map((c) => c.isBroken).join(',');
+          const prevBroken = baseBattle.combatants.map((c) => c.isBroken).join(',');
           const nextBroken = next.combatants.map((c) => c.isBroken).join(',');
           if (prevBroken !== nextBroken) {
             significantEvent = true;
@@ -828,8 +904,8 @@ export function useMultiplayer(
           for (const c of next.combatants) {
             if (!c.isBot || c.isMonster || !c.alive) continue;
             const sched = botSchedulesRef.current[c.id] ?? {
-              nextWordAt: tickNow + 4000,
-              nextSkillAt: tickNow + 3000,
+              nextWordAt: tickNow + 1800,
+              nextSkillAt: tickNow + 2600,
             };
             botSchedulesRef.current[c.id] = sched;
 
@@ -838,10 +914,11 @@ export function useMultiplayer(
               if (wordAction) {
                 const res = submitHeroWord(next, wordAction);
                 next = res.battle;
+                sched.nextWordAt = tickNow + 3800 + Math.random() * 2600;
               } else {
                 next = redrawPersonalPool(next, c.id);
+                sched.nextWordAt = tickNow + 1200;
               }
-              sched.nextWordAt = tickNow + 4600 + Math.random() * 3400;
               significantEvent = true;
             }
 
@@ -849,10 +926,10 @@ export function useMultiplayer(
               const skillAction = pickBotSkillToCast(next, c.id);
               if (skillAction) {
                 next = castHeroSkill(next, skillAction);
-                sched.nextSkillAt = tickNow + 3200 + Math.random() * 2200;
+                sched.nextSkillAt = tickNow + 3000 + Math.random() * 2000;
                 significantEvent = true;
               } else {
-                sched.nextSkillAt = tickNow + 1400;
+                sched.nextSkillAt = tickNow + 1200;
               }
             }
           }
@@ -862,18 +939,26 @@ export function useMultiplayer(
         if (!significantEvent && tickNow - lastHostSyncAtRef.current >= HOST_DRIFT_SYNC_MS) {
           significantEvent = true;
         }
-      }
+        return { next, significantEvent };
+      };
 
+      const { next, significantEvent } = runHostStep(prev, stepMs);
       localBattleRef.current = next;
       setLocalBattle(next);
 
-      if (isHost && significantEvent) {
-        const snapshot = next;
-        const nextStatus: RoomDocStatus = snapshot.status === 'ongoing' ? 'battle' : 'finished';
-        enqueueHostRoomUpdate(activeRoomCode, () => ({
-          battle: snapshot,
-          status: nextStatus,
-        }));
+      if (significantEvent) {
+        const expectedBase = next;
+        enqueueHostRoomUpdate(activeRoomCode, (_cur, latestBattle) => {
+          // Always sync the freshest battle state (preserving any guest action that ran concurrently)
+          const authoritative =
+            latestBattle && latestBattle !== prev ? latestBattle : expectedBase;
+          const nextStatus: RoomDocStatus =
+            authoritative.status === 'ongoing' ? 'battle' : 'finished';
+          return {
+            battle: authoritative,
+            status: nextStatus,
+          };
+        });
       }
     }, TICK_MS);
 
@@ -980,58 +1065,62 @@ export function useMultiplayer(
       const roomPath = `rooms/${code}`;
       void (async () => {
         try {
-          const snap = await getDoc(doc(db, 'rooms', code));
-          if (!snap.exists()) {
-            setError(`找不到房號 #${code} 的房間。`);
-            return;
-          }
-          const data = snap.data() as FirestoreRoomDoc;
-          if (data.status === 'closed') {
-            setError(`房號 #${code} 已關閉。`);
-            return;
-          }
-          if (data.memberUids.includes(uid)) {
-            setActiveRoomCode(code);
-            return;
-          }
-          if (data.status !== 'lobby') {
-            setError('此房間已經進入戰鬥，無法中途加入。');
-            return;
-          }
-          if (data.slots.length >= 4) {
-            setError('房間人數已滿（4/4）。');
-            return;
-          }
+          const roomRef = doc(db, 'rooms', code);
+          const outcome = await runTransaction(db, async (tx) => {
+            const snap = await tx.get(roomRef);
+            if (!snap.exists()) {
+              return { ok: false as const, message: `找不到房號 #${code} 的房間。` };
+            }
+            const data = snap.data() as FirestoreRoomDoc;
+            if (data.status === 'closed') {
+              return { ok: false as const, message: `房號 #${code} 已關閉。` };
+            }
+            if (data.memberUids.includes(uid)) {
+              return { ok: true as const };
+            }
+            if (data.status !== 'lobby') {
+              return { ok: false as const, message: '此房間已經進入戰鬥，無法中途加入。' };
+            }
+            if (data.slots.length >= 4) {
+              return { ok: false as const, message: '房間人數已滿（4/4）。' };
+            }
 
-          const team: RoomSlot['team'] =
-            data.mode === 'pvp'
-              ? data.slots.filter((s) => s.team === 'red').length <=
-                data.slots.filter((s) => s.team === 'blue').length
-                ? 'red'
-                : 'blue'
-              : 'party';
+            const team: RoomSlot['team'] =
+              data.mode === 'pvp'
+                ? data.slots.filter((s) => s.team === 'red').length <=
+                  data.slots.filter((s) => s.team === 'blue').length
+                  ? 'red'
+                  : 'blue'
+                : 'party';
 
-          const chosenJob = pickAvailableTeamJob(data.slots, team, preferredJobId);
-          const displayName = sanitizeDisplayName(
-            nameRef.current || authUser?.displayName || '旅人',
-          );
-          const guestSlot = sanitizeSlotForFirestore({
-            id: `slot_${uid}`,
-            playerId: uid,
-            name: displayName,
-            titleId: titleIdRef.current,
-            isBot: false,
-            jobId: chosenJob,
-            team,
-            ready: false,
-            connected: true,
+            const chosenJob = pickAvailableTeamJob(data.slots, team, preferredJobId);
+            const displayName = sanitizeDisplayName(
+              nameRef.current || authUser?.displayName || '旅人',
+            );
+            const guestSlot = sanitizeSlotForFirestore({
+              id: `slot_${uid}`,
+              playerId: uid,
+              name: displayName,
+              titleId: titleIdRef.current,
+              isBot: false,
+              jobId: chosenJob,
+              team,
+              ready: false,
+              connected: true,
+            });
+
+            tx.update(roomRef, {
+              memberUids: [...data.memberUids, uid],
+              slots: [...data.slots, guestSlot],
+              updatedAt: serverTimestamp(),
+            });
+            return { ok: true as const };
           });
 
-          await updateDoc(doc(db, 'rooms', code), {
-            memberUids: [...data.memberUids, uid],
-            slots: [...data.slots, guestSlot],
-            updatedAt: serverTimestamp(),
-          });
+          if (!outcome.ok) {
+            setError(outcome.message);
+            return;
+          }
           setActiveRoomCode(code);
         } catch (err) {
           reportFirestoreFailure(err, OperationType.UPDATE, roomPath, '加入房間失敗，請稍後再試。');
@@ -1052,6 +1141,10 @@ export function useMultiplayer(
 
   const leaveRoom = useCallback(() => {
     const cur = roomDocRef.current;
+    if (submitUnlockTimerRef.current) {
+      clearTimeout(submitUnlockTimerRef.current);
+      submitUnlockTimerRef.current = null;
+    }
     if (!cur || !uid) {
       setActiveRoomCode(null);
       setRoomDoc(null);
@@ -1068,22 +1161,29 @@ export function useMultiplayer(
 
     void (async () => {
       try {
+        const roomRef = doc(db, 'rooms', code);
         if (cur.hostUid === uid) {
-          await updateDoc(doc(db, 'rooms', code), {
+          await updateDoc(roomRef, {
             status: 'closed',
             isPublic: false,
             updatedAt: serverTimestamp(),
           });
         } else {
-          const nextMembers = cur.memberUids.filter((id) => id !== uid);
-          const nextSlots = cur.slots.filter((s) => s.playerId !== uid);
-          if (nextMembers.length > 0 && nextSlots.length > 0) {
-            await updateDoc(doc(db, 'rooms', code), {
-              memberUids: nextMembers,
-              slots: nextSlots,
-              updatedAt: serverTimestamp(),
-            });
-          }
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(roomRef);
+            if (!snap.exists()) return;
+            const latest = snap.data() as FirestoreRoomDoc;
+            if (latest.status === 'closed' || !latest.memberUids.includes(uid)) return;
+            const nextMembers = latest.memberUids.filter((id) => id !== uid);
+            const nextSlots = latest.slots.filter((s) => s.playerId !== uid);
+            if (nextMembers.length > 0 && nextSlots.length > 0) {
+              tx.update(roomRef, {
+                memberUids: nextMembers,
+                slots: nextSlots,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          });
         }
       } catch (err) {
         reportFirestoreFailure(err, OperationType.UPDATE, roomPath);
@@ -1389,7 +1489,13 @@ export function useMultiplayer(
           if (cur.hostUid === uid) {
             setSubmittingWord(false);
           } else {
-            setTimeout(() => setSubmittingWord(false), 1800);
+            if (submitUnlockTimerRef.current) {
+              clearTimeout(submitUnlockTimerRef.current);
+            }
+            submitUnlockTimerRef.current = setTimeout(() => {
+              submitUnlockTimerRef.current = null;
+              setSubmittingWord(false);
+            }, 1800);
           }
         } catch {
           setSubmittingWord(false);

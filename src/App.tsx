@@ -487,7 +487,7 @@ export default function App() {
   // ==================== IMMERSIVE FULL-SCREEN TITLE VIEW ====================
   if (screen === 'title') {
     return (
-      <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between bg-[#0e1017] text-[#f3efe6]">
+      <div className="relative min-h-dvh safe-area-page w-full overflow-x-hidden flex flex-col justify-between bg-[#0e1017] text-[#f3efe6]">
         {/* Full-Bleed Existing HD-2D Background Vista */}
         <div className="absolute inset-0 pointer-events-none">
           {!heroImgError && (
@@ -510,7 +510,7 @@ export default function App() {
         </div>
 
         {/* Top-Right Compact Utility Icon Bar (Icon + 2-char label, zero subtitles) */}
-        <header className="relative z-20 w-full px-4 sm:px-6 pt-4 sm:pt-5 flex items-center justify-end">
+        <header className="relative z-20 w-full px-3 sm:px-6 pt-3 sm:pt-5 flex items-center justify-end">
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             <button
               type="button"
@@ -599,9 +599,9 @@ export default function App() {
         </header>
 
         {/* Center Focal Anchor: Main Title + Two Primary Action Buttons */}
-        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 py-10 text-center">
+        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-5 py-4 sm:py-10 text-center">
           <h1
-            className="font-display text-4xl sm:text-6xl lg:text-[4.25rem] font-black tracking-[0.12em] text-[#f8f3e6] leading-tight [text-wrap:balance]"
+            className="font-display text-3xl sm:text-6xl lg:text-[4.25rem] font-black tracking-[0.12em] text-[#f8f3e6] leading-tight [text-wrap:balance]"
             style={{
               textShadow:
                 '0 4px 28px rgba(0,0,0,0.85), 0 0 42px rgba(224,179,84,0.38)',
@@ -611,14 +611,14 @@ export default function App() {
             <span className="block sm:inline text-[#e0b354]">：符文遠征</span>
           </h1>
 
-          <div className="mt-10 sm:mt-12 flex flex-col sm:flex-row items-center justify-center gap-4 w-full max-w-md sm:max-w-none">
+          <div className="mt-6 sm:mt-12 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 w-full max-w-md sm:max-w-none">
             <button
               type="button"
               onClick={() => {
                 sound.playBoost(1);
                 setScreen('solo_setup');
               }}
-              className="w-full sm:w-52 inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-lg bg-[#e0b354] text-[#11131a] font-display font-bold text-lg tracking-wider hover:bg-[#f2ca70] hover:-translate-y-0.5 shadow-[0_12px_36px_rgba(224,179,84,0.38)] transition-all cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-52 inline-flex items-center justify-center gap-2.5 px-6 sm:px-7 py-3.5 sm:py-4 rounded-lg bg-[#e0b354] text-[#11131a] font-display font-bold text-base sm:text-lg tracking-wider hover:bg-[#f2ca70] hover:-translate-y-0.5 shadow-[0_12px_36px_rgba(224,179,84,0.38)] transition-all cursor-pointer whitespace-nowrap"
             >
               <Swords className="w-5 h-5" />
               <span>單人冒險</span>
@@ -631,7 +631,7 @@ export default function App() {
                 setMpInitialMode('coop');
                 setScreen('multiplayer');
               }}
-              className="w-full sm:w-52 inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-lg bg-[#141926]/88 backdrop-blur-md border border-[#e0b354]/65 text-[#f8f3e6] font-display font-bold text-lg tracking-wider hover:bg-[#1e2638]/95 hover:border-[#f2ca70] hover:-translate-y-0.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-all cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-52 inline-flex items-center justify-center gap-2.5 px-6 sm:px-7 py-3.5 sm:py-4 rounded-lg bg-[#141926]/88 backdrop-blur-md border border-[#e0b354]/65 text-[#f8f3e6] font-display font-bold text-base sm:text-lg tracking-wider hover:bg-[#1e2638]/95 hover:border-[#f2ca70] hover:-translate-y-0.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-all cursor-pointer whitespace-nowrap"
             >
               <Users className="w-5 h-5 text-[#e0b354]" />
               <span>多人連線</span>
@@ -640,7 +640,7 @@ export default function App() {
         </main>
 
         {/* Quiet Bottom Spacer for Vertical Optical Balance */}
-        <div className="h-8 sm:h-12 shrink-0" aria-hidden="true" />
+        <div className="h-3 sm:h-10 shrink-0" aria-hidden="true" />
 
         {showHowToPlay && (
           <HowToPlayModal onClose={() => setShowHowToPlay(false)} />
@@ -682,9 +682,9 @@ export default function App() {
 
   // ==================== SHARED 3-ZONE TOP BAR FOR SETUP & LOBBY VIEWS ====================
   return (
-    <div className="min-h-screen flex flex-col bg-[#0e1017] text-[#f3efe6]">
+    <div className="min-h-dvh safe-area-page flex flex-col bg-[#0e1017] text-[#f3efe6]">
       <header className="sticky top-0 z-40 border-b border-[#e0b354]/20 bg-[#0e1017]/92 backdrop-blur-md">
-        <div className="max-w-[1320px] mx-auto px-5 py-3.5 flex items-center justify-between gap-8">
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-5 py-2.5 sm:py-3.5 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"

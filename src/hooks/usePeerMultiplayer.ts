@@ -175,13 +175,17 @@ export function usePeerMultiplayer(
   const guestConnsRef = useRef<Map<string, DataConnection>>(new Map());
   const connToPlayerIdRef = useRef<Map<DataConnection, string>>(new Map());
   const joinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const botSchedulesRef = useRef<Record<string, BotSchedule>>({});
   const autoJoinedCodeRef = useRef<string | null>(null);
 
   const roomRef = useRef<GameRoom | null>(null);
   roomRef.current = room;
+  // IMPORTANT: On Host, battleRef MUST always hold the full unsanitized BattleState
+  // (containing every bot's and guest's personal Zhuyin pool), never overwritten by
+  // the sanitized React `battle` state during render.
   const battleRef = useRef<BattleState | null>(null);
-  battleRef.current = battle;
 
   const sendToGuest = useCallback((conn: DataConnection, msg: HostToGuestMsg) => {
     if (conn.open) {
@@ -233,6 +237,14 @@ export function usePeerMultiplayer(
         clearTimeout(joinTimeoutRef.current);
         joinTimeoutRef.current = null;
       }
+      if (openTimeoutRef.current) {
+        clearTimeout(openTimeoutRef.current);
+        openTimeoutRef.current = null;
+      }
+      if (submitUnlockTimerRef.current) {
+        clearTimeout(submitUnlockTimerRef.current);
+        submitUnlockTimerRef.current = null;
+      }
       if (notifyGuests && roleRef.current === 'host') {
         for (const conn of guestConnsRef.current.values()) {
           sendToGuest(conn, { type: 'p2p:closed', message: '房主已離開並關閉房間。' });
@@ -267,6 +279,8 @@ export function usePeerMultiplayer(
         peerRef.current = null;
       }
       roleRef.current = 'none';
+      roomRef.current = null;
+      battleRef.current = null;
       setBusy(false);
       setRoom(null);
       setBattle(null);
@@ -358,8 +372,16 @@ export function usePeerMultiplayer(
       if (msg.type === 'p2p:leave') {
         guestConnsRef.current.delete(msg.playerId);
         connToPlayerIdRef.current.delete(conn);
-        const nextSlots = curRoom.slots.filter((s) => s.playerId !== msg.playerId);
-        broadcastRoom({ ...curRoom, slots: nextSlots });
+        if (curRoom.status === 'lobby') {
+          const nextSlots = curRoom.slots.filter((s) => s.playerId !== msg.playerId);
+          broadcastRoom({ ...curRoom, slots: nextSlots });
+        } else {
+          // Keep slot during active battle so combatants stay aligned and guest can reconnect
+          const nextSlots = curRoom.slots.map((s) =>
+            s.playerId === msg.playerId ? { ...s, connected: false } : s,
+          );
+          broadcastRoom({ ...curRoom, slots: nextSlots });
+        }
         return;
       }
 
@@ -463,12 +485,15 @@ export function usePeerMultiplayer(
     }
 
     const now = Date.now();
-    for (const c of battle.combatants) {
+    const initialSource = battleRef.current ?? battle;
+    let botOrder = 0;
+    for (const c of initialSource.combatants) {
       if (c.isBot && !c.isMonster && !botSchedulesRef.current[c.id]) {
         botSchedulesRef.current[c.id] = {
-          nextWordAt: now + 2200 + Math.random() * 2400,
-          nextSkillAt: now + 3500 + Math.random() * 1500,
+          nextWordAt: now + 1500 + botOrder * 1100 + Math.random() * 900,
+          nextSkillAt: now + 2600 + botOrder * 900 + Math.random() * 1000,
         };
+        botOrder += 1;
       }
     }
 
@@ -484,8 +509,8 @@ export function usePeerMultiplayer(
         for (const c of next.combatants) {
           if (!c.isBot || c.isMonster || !c.alive) continue;
           const sched = botSchedulesRef.current[c.id] ?? {
-            nextWordAt: tickNow + 4000,
-            nextSkillAt: tickNow + 3000,
+            nextWordAt: tickNow + 1800,
+            nextSkillAt: tickNow + 2600,
           };
           botSchedulesRef.current[c.id] = sched;
 
@@ -494,19 +519,20 @@ export function usePeerMultiplayer(
             if (wordAction) {
               const res = submitHeroWord(next, wordAction);
               next = res.battle;
+              sched.nextWordAt = tickNow + 3800 + Math.random() * 2600;
             } else {
               next = redrawPersonalPool(next, c.id);
+              sched.nextWordAt = tickNow + 1200;
             }
-            sched.nextWordAt = tickNow + 4600 + Math.random() * 3400;
           }
 
           if (next.status === 'ongoing' && tickNow >= sched.nextSkillAt) {
             const skillAction = pickBotSkillToCast(next, c.id);
             if (skillAction) {
               next = castHeroSkill(next, skillAction);
-              sched.nextSkillAt = tickNow + 3200 + Math.random() * 2200;
+              sched.nextSkillAt = tickNow + 3000 + Math.random() * 2000;
             } else {
-              sched.nextSkillAt = tickNow + 1400;
+              sched.nextSkillAt = tickNow + 1200;
             }
           }
         }
@@ -538,11 +564,25 @@ export function usePeerMultiplayer(
       setBusy(true);
 
       const attemptOpen = (retriesLeft: number) => {
+        if (openTimeoutRef.current) {
+          clearTimeout(openTimeoutRef.current);
+        }
         const code = String(Math.floor(1000 + Math.random() * 9000));
         const peer = new Peer(`${PEER_PREFIX}${code}`, PEER_OPTIONS);
         peerRef.current = peer;
 
+        openTimeoutRef.current = setTimeout(() => {
+          if (roleRef.current !== 'host') {
+            teardownPeer(false);
+            setError('建立 P2P 房間逾時（信令伺服器無回應），請重試或切換上方「雲端大廳 (Firebase)」。');
+          }
+        }, 10_000);
+
         peer.on('open', () => {
+          if (openTimeoutRef.current) {
+            clearTimeout(openTimeoutRef.current);
+            openTimeoutRef.current = null;
+          }
           roleRef.current = 'host';
           setBusy(false);
           const displayName = (nameRef.current || '旅人').trim().slice(0, 14) || '旅人';
@@ -664,15 +704,22 @@ export function usePeerMultiplayer(
             }
             setBusy(false);
             setError(null);
+            roomRef.current = msg.room;
             setRoom(msg.room);
             const mySlot = msg.room.slots.find((s) => s.playerId === playerId);
             setMyCombatantId(mySlot ? mySlot.id : null);
             if (msg.room.status === 'lobby') {
+              battleRef.current = null;
               setBattle(null);
               setWordFeedback(null);
+              if (submitUnlockTimerRef.current) {
+                clearTimeout(submitUnlockTimerRef.current);
+                submitUnlockTimerRef.current = null;
+              }
               setSubmittingWord(false);
             }
           } else if (msg.type === 'p2p:battle') {
+            battleRef.current = msg.battle;
             setBattle((prev) => {
               if (prev && prev.id !== msg.battle.id) {
                 setWordFeedback(null);
@@ -681,13 +728,25 @@ export function usePeerMultiplayer(
             });
             setMyCombatantId(msg.myCombatantId);
             if (msg.battle.status !== 'ongoing' || msg.battle.paused) {
+              if (submitUnlockTimerRef.current) {
+                clearTimeout(submitUnlockTimerRef.current);
+                submitUnlockTimerRef.current = null;
+              }
               setSubmittingWord(false);
             }
           } else if (msg.type === 'p2p:word_feedback') {
+            if (submitUnlockTimerRef.current) {
+              clearTimeout(submitUnlockTimerRef.current);
+              submitUnlockTimerRef.current = null;
+            }
             setSubmittingWord(false);
             if (!msg.feedback.ok) sound.playError();
             setWordFeedback(msg.feedback);
           } else if (msg.type === 'p2p:error') {
+            if (submitUnlockTimerRef.current) {
+              clearTimeout(submitUnlockTimerRef.current);
+              submitUnlockTimerRef.current = null;
+            }
             setBusy(false);
             setSubmittingWord(false);
             setError(msg.message);
@@ -1027,7 +1086,13 @@ export function usePeerMultiplayer(
 
           if (roleRef.current === 'guest') {
             sendGuest({ type: 'p2p:submit_word', playerId, verifiedWord, targetId });
-            setTimeout(() => setSubmittingWord(false), 1800);
+            if (submitUnlockTimerRef.current) {
+              clearTimeout(submitUnlockTimerRef.current);
+            }
+            submitUnlockTimerRef.current = setTimeout(() => {
+              submitUnlockTimerRef.current = null;
+              setSubmittingWord(false);
+            }, 1800);
             return;
           }
 

@@ -241,10 +241,10 @@ export function LostLambRescueModal({
       aria-modal="true"
       aria-labelledby="lamb-rescue-title"
     >
-      <div className="hd2d-panel hd2d-frame-gold rounded-xl max-w-lg w-full overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.8)]">
+      <div className="hd2d-panel hd2d-frame-gold rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto shadow-[0_24px_70px_rgba(0,0,0,0.8)]">
         {/* Stage Diorama Banner with Interactive Lost Lamb */}
         <div
-          className="relative h-56 sm:h-60 w-full overflow-hidden flex flex-col items-center justify-end pb-5"
+          className="relative h-44 sm:h-60 w-full overflow-hidden flex flex-col items-center justify-end pb-4 sm:pb-5"
           style={{ background: STAGE_FALLBACK_GRADIENTS[stageId] }}
         >
           <img

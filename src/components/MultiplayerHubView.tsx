@@ -747,7 +747,7 @@ export function MultiplayerHubView({
             onClick={() => setShowQrModal(false)}
           >
             <div
-              className="hd2d-panel rounded-xl p-6 max-w-sm w-full text-center space-y-4 border-[#e0b354]/70"
+              className="hd2d-panel rounded-xl p-5 sm:p-6 max-w-sm w-full max-h-[92dvh] overflow-y-auto text-center space-y-4 border-[#e0b354]/70"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">

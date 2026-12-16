@@ -220,8 +220,22 @@ const BIBLE_HOLY_MOTES = [
   { left: '80%', bottom: '40%', size: 6, delay: '200ms', drift: '8px' },
 ] as const;
 
+const BIBLE_RIBBON_TRAILS = [
+  { left: '19%', bottom: '16%', height: 42, delay: '60ms', drift: '-12px' },
+  { left: '25%', bottom: '24%', height: 34, delay: '170ms', drift: '14px' },
+  { left: '68%', bottom: '14%', height: 54, delay: '50ms', drift: '-14px' },
+  { left: '73%', bottom: '26%', height: 48, delay: '130ms', drift: '16px' },
+  { left: '77%', bottom: '18%', height: 64, delay: '20ms', drift: '-10px' },
+  { left: '81%', bottom: '12%', height: 70, delay: '95ms', drift: '12px' },
+  { left: '85%', bottom: '22%', height: 52, delay: '160ms', drift: '-16px' },
+  { left: '89%', bottom: '18%', height: 40, delay: '220ms', drift: '10px' },
+  { left: '75%', bottom: '34%', height: 38, delay: '260ms', drift: '18px' },
+  { left: '83%', bottom: '32%', height: 44, delay: '190ms', drift: '-12px' },
+] as const;
+
 /**
  * Unique Golden Holy Light Spectacle (金色聖光特效) triggered on every verified Bible word.
+ * Enhanced with layered god-ray echoes, counter-rotating halo afterimages, and ascending golden ribbon particle trails.
  */
 function BibleHolyLightVfx({
   orb,
@@ -240,7 +254,7 @@ function BibleHolyLightVfx({
 
   return (
     <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
-      {/* 1. Warm Cathedral Golden Sanctuary Wash */}
+      {/* 1. Warm Cathedral Golden Sanctuary Wash + Stage Rim Resonance */}
       <div
         className="absolute inset-0 animate-bible-wash"
         style={{
@@ -248,6 +262,12 @@ function BibleHolyLightVfx({
             orb.direction === 'right'
               ? 'radial-gradient(ellipse 68% 72% at 78% 32%, rgba(254, 249, 195, 0.44) 0%, rgba(250, 204, 21, 0.2) 42%, rgba(217, 119, 6, 0.06) 72%, transparent 100%)'
               : 'radial-gradient(ellipse 68% 72% at 22% 32%, rgba(254, 249, 195, 0.44) 0%, rgba(250, 204, 21, 0.2) 42%, rgba(217, 119, 6, 0.06) 72%, transparent 100%)',
+        }}
+      />
+      <div
+        className="absolute inset-0 rounded-xl animate-bible-rim-glow"
+        style={{
+          boxShadow: 'inset 0 0 42px rgba(250, 204, 21, 0.42), inset 0 0 14px rgba(254, 249, 195, 0.52)',
         }}
       />
 
@@ -279,6 +299,17 @@ function BibleHolyLightVfx({
             'linear-gradient(90deg, transparent 0%, rgba(250,204,21,0.4) 35%, rgba(254,249,195,0.8) 50%, rgba(250,204,21,0.4) 65%, transparent 100%)',
         }}
       />
+      {/* Lingering Golden God-Ray Afterimage Echo */}
+      <div
+        className="absolute inset-y-0 w-44 sm:w-56 origin-top animate-bible-godray-echo"
+        style={{
+          left: targetLeftPct,
+          animationDelay: '105ms',
+          background:
+            'linear-gradient(90deg, transparent 0%, rgba(250,204,21,0.22) 25%, rgba(254,249,195,0.48) 50%, rgba(250,204,21,0.22) 75%, transparent 100%)',
+          filter: 'blur(3px)',
+        }}
+      />
       {/* Gentle blessing shaft illuminating the chanting hero */}
       <div
         className="absolute inset-y-0 w-20 sm:w-24 origin-top animate-bible-godray"
@@ -290,8 +321,27 @@ function BibleHolyLightVfx({
         }}
       />
 
-      {/* 3. Spinning Sacred Halo Sigil & Golden Cross Flare at Target Zone */}
+      {/* 3. Spinning Sacred Halo Sigil, Counter-Rotating Afterimage & Golden Cross Flare at Target Zone */}
       <div className={`absolute top-1/2 -translate-y-1/2 ${targetAnchor}`}>
+        {/* Counter-rotating golden halo afterimage */}
+        <svg
+          width="248"
+          height="248"
+          viewBox="0 0 248 248"
+          fill="none"
+          className="absolute left-1/2 top-1/2 animate-bible-halo-afterimage"
+          style={{ filter: 'blur(1px) drop-shadow(0 0 16px rgba(250,204,21,0.68))' }}
+        >
+          <circle cx="124" cy="124" r="106" stroke="#fef08a" strokeWidth="2" strokeDasharray="16 10" opacity="0.72" />
+          <polygon
+            points="124,20 144,104 228,124 144,144 124,228 104,144 20,124 104,104"
+            fill="rgba(254, 240, 138, 0.08)"
+            stroke="#fde047"
+            strokeWidth="1.6"
+            opacity="0.75"
+          />
+        </svg>
+
         <svg
           width="230"
           height="230"
@@ -354,7 +404,7 @@ function BibleHolyLightVfx({
         />
       </div>
 
-      {/* 4. Ascending Golden Holy Light Motes */}
+      {/* 4. Ascending Golden Holy Light Motes & Luminous Afterimage Ribbon Trails */}
       {BIBLE_HOLY_MOTES.map((m, idx) => (
         <span
           key={idx}
@@ -369,6 +419,27 @@ function BibleHolyLightVfx({
               background: idx % 3 === 0 ? '#ffffff' : '#fef08a',
               boxShadow: '0 0 12px #facc15, 0 0 22px rgba(254, 240, 138, 0.85)',
               '--bible-drift': m.drift,
+            } as CSSProperties
+          }
+        />
+      ))}
+      {BIBLE_RIBBON_TRAILS.map((t, idx) => (
+        <span
+          key={`trail_${idx}`}
+          className="absolute rounded-full animate-bible-ribbon-trail"
+          style={
+            {
+              left: orb.direction === 'right' ? t.left : `${100 - parseFloat(t.left)}%`,
+              bottom: t.bottom,
+              width: idx % 2 === 0 ? '3px' : '2px',
+              height: `${t.height}px`,
+              animationDelay: t.delay,
+              background:
+                idx % 3 === 0
+                  ? 'linear-gradient(180deg, #ffffff 0%, #fef08a 42%, rgba(245,158,11,0) 100%)'
+                  : 'linear-gradient(180deg, #fef9c3 0%, #facc15 48%, rgba(217,119,6,0) 100%)',
+              boxShadow: '0 0 10px rgba(250, 204, 21, 0.85)',
+              '--trail-drift': t.drift,
             } as CSSProperties
           }
         />
@@ -406,14 +477,17 @@ function ParticleBurst({
   color,
   count = 10,
   goldMix = true,
+  afterimage = true,
 }: {
   color: string;
   count?: number;
   goldMix?: boolean;
+  afterimage?: boolean;
 }) {
+  const sliced = JET_OFFSETS.slice(0, count);
   return (
     <>
-      {JET_OFFSETS.slice(0, count).map((j, idx) => (
+      {sliced.map((j, idx) => (
         <span
           key={idx}
           className="absolute left-1/2 top-1/2 animate-hd2d-particle-jet"
@@ -434,7 +508,121 @@ function ParticleBurst({
           }
         />
       ))}
+      {/* Delayed elongated particle afterimage streaks for smooth HD-2D motion persistence */}
+      {afterimage &&
+        sliced.slice(0, Math.min(8, sliced.length)).map((j, idx) => (
+          <span
+            key={`aft_${idx}`}
+            className="absolute left-1/2 top-1/2 rounded-full animate-particle-afterglow"
+            style={
+              {
+                width: idx % 2 === 0 ? '3px' : '2px',
+                height: idx % 2 === 0 ? '24px' : '16px',
+                animationDelay: `${70 + (idx % 4) * 42}ms`,
+                background:
+                  goldMix && idx % 2 === 0
+                    ? 'linear-gradient(180deg, rgba(254,249,195,0.85) 0%, rgba(250,204,21,0.5) 55%, transparent 100%)'
+                    : `linear-gradient(180deg, ${color}cc 0%, ${color}44 58%, transparent 100%)`,
+                boxShadow: `0 0 12px ${goldMix && idx % 2 === 0 ? 'rgba(250,204,21,0.75)' : color}`,
+                '--jet-x': j.x,
+                '--jet-y': j.y,
+                '--jet-rot': j.rot,
+              } as CSSProperties
+            }
+          />
+        ))}
     </>
+  );
+}
+
+const SKILL_STREAK_SPECS = [
+  { y: '-48px', width: 136, height: 3, delay: '0ms' },
+  { y: '-18px', width: 174, height: 4, delay: '45ms' },
+  { y: '10px', width: 158, height: 3, delay: '25ms' },
+  { y: '40px', width: 128, height: 3, delay: '75ms' },
+  { y: '-32px', width: 112, height: 2, delay: '105ms' },
+  { y: '26px', width: 146, height: 2, delay: '130ms' },
+] as const;
+
+/**
+ * High-speed directional particle ribbon trails + lingering impact afterimage echo
+ * rendered during Beat 2 of Hero Skills & Boss Strikes to elevate HD-2D impact feel.
+ */
+function SkillAfterimageStream({ vfx }: { vfx: ActiveSkillVfx }) {
+  const accent = vfx.actorIsMonster
+    ? vfx.actorMonsterKey === 'forest_treant'
+      ? '#a3e635'
+      : vfx.actorMonsterKey === 'ember_drake'
+        ? '#f97316'
+        : '#c084fc'
+    : vfx.isUltimate
+      ? '#facc15'
+      : vfx.actorJobId
+        ? JOBS[vfx.actorJobId].accentHex
+        : '#38bdf8';
+
+  const streakClass =
+    vfx.direction === 'right' ? 'animate-skill-streak-right' : 'animate-skill-streak-left';
+  const streakCount = vfx.isHeavy ? SKILL_STREAK_SPECS.length : 4;
+  const anchorSide = vfx.isSupport
+    ? vfx.direction === 'right'
+      ? 'left-[22%]'
+      : 'right-[22%]'
+    : vfx.direction === 'right'
+      ? 'right-[17%]'
+      : 'left-[17%]';
+
+  return (
+    <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
+      {/* Directional luminous speed-streak ribbons sweeping across the arena */}
+      {!vfx.isSupport && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          {SKILL_STREAK_SPECS.slice(0, streakCount).map((s, idx) => (
+            <span
+              key={idx}
+              className={`absolute rounded-full ${streakClass}`}
+              style={
+                {
+                  width: `${s.width}px`,
+                  height: `${s.height}px`,
+                  animationDelay: s.delay,
+                  background:
+                    vfx.direction === 'right'
+                      ? `linear-gradient(90deg, transparent 0%, ${accent}cc 55%, #ffffff 100%)`
+                      : `linear-gradient(270deg, transparent 0%, ${accent}cc 55%, #ffffff 100%)`,
+                  boxShadow: `0 0 14px ${accent}`,
+                  '--streak-y': s.y,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Lingering prismatic impact afterimage echo at target / ally focus zone */}
+      <div className={`absolute top-1/2 -translate-y-1/2 ${anchorSide}`}>
+        <div
+          className={`absolute left-1/2 top-1/2 rounded-full border-2 animate-skill-afterimage-echo ${
+            vfx.isHeavy ? 'w-44 h-44' : 'w-32 h-32'
+          }`}
+          style={{
+            borderColor: accent,
+            boxShadow: `0 0 28px ${accent}, inset 0 0 22px ${accent}55`,
+            animationDelay: '75ms',
+          }}
+        />
+        <div
+          className={`absolute left-1/2 top-1/2 border animate-skill-afterimage-echo ${
+            vfx.isHeavy ? 'w-36 h-36' : 'w-24 h-24'
+          }`}
+          style={{
+            borderColor: vfx.isUltimate ? '#fef9c3' : accent,
+            boxShadow: `0 0 18px ${accent}`,
+            animationDelay: '140ms',
+          }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -1349,13 +1537,64 @@ export function BattleStageVfx({
               ? 'bg-gradient-to-r from-[#bae6fd] via-[#38bdf8] to-[#2563eb] text-[#0b1120] shadow-[0_0_20px_rgba(56,189,248,0.85)] border-[#e0f2fe]'
               : 'bg-gradient-to-r from-[#a7f3d0] via-[#34d399] to-[#059669] text-[#052e16] shadow-[0_0_18px_rgba(52,211,153,0.8)] border-[#d1fae5]';
 
+        const ghostClass =
+          orb.direction === 'right' ? 'animate-word-afterimage-right' : 'animate-word-afterimage-left';
+        const trailColor = orb.isBible
+          ? '#fde047'
+          : orb.hitWeakness || orb.isCrit
+            ? '#facc15'
+            : orb.isIdiom
+              ? '#38bdf8'
+              : jobAccent;
+        const ghostEchoes = orb.isBible
+          ? [
+              { delay: '45ms', opacity: 0.62, blur: '1px' },
+              { delay: '95ms', opacity: 0.42, blur: '2px' },
+              { delay: '145ms', opacity: 0.24, blur: '3px' },
+            ]
+          : [
+              { delay: '50ms', opacity: 0.45, blur: '1px' },
+              { delay: '105ms', opacity: 0.22, blur: '2px' },
+            ];
+
         return (
           <div
             key={orb.id}
             className="absolute inset-0 flex items-center justify-center"
           >
+            {/* Staggered Translucent Projectile Ghost Afterimages */}
+            {ghostEchoes.map((g, gIdx) => (
+              <div
+                key={`ghost_${gIdx}`}
+                aria-hidden="true"
+                className={`absolute flex items-center gap-1.5 ${ghostClass} ${
+                  orb.direction === 'left' ? 'flex-row-reverse' : ''
+                }`}
+                style={
+                  {
+                    animationDelay: g.delay,
+                    '--ghost-opacity': g.opacity,
+                    filter: `blur(${g.blur}) drop-shadow(0 0 14px ${trailColor})`,
+                  } as CSSProperties
+                }
+              >
+                <div
+                  className="h-5 w-20 sm:w-28 rounded-full"
+                  style={{
+                    background:
+                      orb.direction === 'right'
+                        ? `linear-gradient(90deg, transparent 0%, ${trailColor}aa 65%, #ffffff 100%)`
+                        : `linear-gradient(270deg, transparent 0%, ${trailColor}aa 65%, #ffffff 100%)`,
+                  }}
+                />
+                <div className="opacity-70">
+                  <BasicAttackProjectile jobId={orb.actorJobId} direction={orb.direction} />
+                </div>
+              </div>
+            ))}
+
             <div
-              className={`flex items-center gap-1.5 ${
+              className={`relative z-10 flex items-center gap-1.5 ${
                 orb.direction === 'right' ? 'animate-word-orb-right' : 'animate-word-orb-left flex-row-reverse'
               }`}
             >
@@ -1563,6 +1802,9 @@ export function BattleStageVfx({
                   }`}
                 />
               )}
+
+              {/* Directional Luminous Speed-Streaks & Lingering Impact Afterimage Echoes */}
+              <SkillAfterimageStream vfx={skillVfx} />
 
               {skillVfx.actorIsMonster ? (
                 <BossAttackVfx vfx={skillVfx} />

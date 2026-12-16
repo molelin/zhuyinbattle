@@ -489,7 +489,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   {
     id: 'clear_forest',
     title: '蒼林試煉征服者',
-    description: '於限時 3 分鐘內成功討伐第一章首領「古樹守衛者」。',
+    description: '於限時 4 分鐘內成功討伐第一章首領「古樹守衛者」。',
     category: 'combat',
     rarity: 'rare',
     target: 1,
@@ -501,7 +501,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   {
     id: 'clear_ember',
     title: '赤焰焦土征服者',
-    description: '於限時 3 分鐘內成功討伐第二章首領「餘燼幼龍」。',
+    description: '於限時 4 分鐘內成功討伐第二章首領「餘燼幼龍」。',
     category: 'combat',
     rarity: 'epic',
     target: 1,
@@ -513,7 +513,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   {
     id: 'clear_astral',
     title: '星界裁決征服者',
-    description: '於限時 3 分鐘內成功討伐第三章首領「星界裁決者」。',
+    description: '於限時 4 分鐘內成功討伐第三章首領「星界裁決者」。',
     category: 'combat',
     rarity: 'epic',
     target: 1,

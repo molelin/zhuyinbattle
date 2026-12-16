@@ -65,7 +65,8 @@ function createEmptyBattleStats(): CombatantBattleStats {
   };
 }
 
-export const MATCH_DURATION_MS = 180_000; // 3 minutes
+export const MATCH_DURATION_MS = 240_000; // 4 minutes for Solo / Co-op PvE raids
+export const PVP_MATCH_DURATION_MS = 180_000; // 3 minutes for PvP arena
 export const BREAK_DURATION_MS = 10_000; // 10s Boss BREAK stun window
 export const PVP_BREAK_DURATION_MS = 6_000; // 6s PvP BREAK window (fairer & tactical)
 export const REDRAW_COOLDOWN_MS = 12_000; // 12s manual pool shuffle cooldown
@@ -170,7 +171,7 @@ function createBossCombatant(
   const scaling = getBossPartyScaling(partySize);
 
   const maxHp = Math.round(bp.baseHp * scaling.hpMultiplier);
-  const maxShields = bp.baseShields + scaling.shieldBonus;
+  const maxShields = Math.max(3, bp.baseShields + scaling.shieldBonus);
   const weaknesses = generateVocabularyWeaknesses(
     bp.weaknessCount,
     dictSettings,
@@ -260,7 +261,9 @@ export function createInitialBattleState(params: {
   const introText =
     mode === 'pvp'
       ? `3 分鐘即時競技開始！連續打字集滿 0–10 能量、每詞解鎖 +1 注音，隨時施放技能對決！${atmoIntro}`
-      : `【${scaling.tierLabel}・${partySize}人】3 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！${atmoIntro}`;
+      : `【${scaling.tierLabel}・${partySize}人】4 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！${atmoIntro}`;
+
+  const matchDurationMs = mode === 'pvp' ? PVP_MATCH_DURATION_MS : MATCH_DURATION_MS;
 
   return {
     id: nextId('battle'),
@@ -269,8 +272,8 @@ export function createInitialBattleState(params: {
     dictSettings,
     partySize,
     breakDurationMs: mode === 'pvp' ? PVP_BREAK_DURATION_MS : scaling.breakDurationMs,
-    durationMs: MATCH_DURATION_MS,
-    timeRemainingMs: MATCH_DURATION_MS,
+    durationMs: matchDurationMs,
+    timeRemainingMs: matchDurationMs,
     bossPhase: 1,
     phaseBanner: null,
     atmosphere: initialAtmosphere,
@@ -795,7 +798,7 @@ export function submitHeroWord(
   if (triggeredBreak && battle.mode === 'solo' && battle.partySize === 1) {
     finalCombatants = combatants.map((c) => {
       if (c.id === actor.id && c.alive) {
-        const recover = Math.round(c.maxHp * 0.15);
+        const recover = Math.round(c.maxHp * 0.22);
         const nextHp = Math.min(c.maxHp, c.hp + recover);
         wordHealingTotal += Math.max(0, nextHp - c.hp);
         floatingAdds.push({ targetId: c.id, value: `破防回氣 +${recover}`, tone: 'heal' });
@@ -1184,7 +1187,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
     if (triggeredBreak && battle.mode === 'solo' && battle.partySize === 1) {
       combatants = combatants.map((c) => {
         if (c.id === actor.id && c.alive) {
-          const recover = Math.round(c.maxHp * 0.15);
+          const recover = Math.round(c.maxHp * 0.22);
           const nextHp = Math.min(c.maxHp, c.hp + recover);
           skillHealingTotal += Math.max(0, nextHp - c.hp);
           floatingAdds.push({ targetId: c.id, value: `破防回氣 +${recover}`, tone: 'heal' });
@@ -1970,8 +1973,8 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
       winnerTeam: 'enemy',
       logs: appendLog(
         nextBattle.logs,
-        180,
-        '3 分鐘限時已到，未能擊倒首領，討伐失敗！',
+        Math.round(nextBattle.durationMs / 1000),
+        '4 分鐘限時已到，未能擊倒首領，討伐失敗！',
         'crimson',
       ),
     };
@@ -2350,9 +2353,9 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
       },
       // === 2. 高光／爆笑實力稱號 ===
       {
-        ok: row.isMvp && battle.mode !== 'pvp' && elapsedSec <= 75,
+        ok: row.isMvp && battle.mode !== 'pvp' && elapsedSec <= 95,
         title: '光速打卡下班',
-        quip: `只花 ${elapsedSec} 秒就把 Boss 送下班，三分鐘限時根本用不到！`,
+        quip: `只花 ${elapsedSec} 秒就把 Boss 送下班，四分鐘限時根本用不到！`,
         tone: 'gold',
         tag: '速通狠人',
       },
@@ -2548,9 +2551,9 @@ export function computeBattleMvp(battle: BattleState): BattleMvpSummary | null {
     } else if (mvpStats.healingDone + mvpStats.shieldGranted >= 220) {
       mvpBadge = '不死獨行聖衛';
       primaryReason = `能打又能奶，獨力造成 ${mvpStats.damageDealt.toLocaleString()} 點傷害外加 ${(mvpStats.healingDone + mvpStats.shieldGranted).toLocaleString()} 點治療與護盾，穩如泰山！`;
-    } else if (elapsedSec <= 75 && !isPvpDuel) {
+    } else if (elapsedSec <= 95 && !isPvpDuel) {
       mvpBadge = '光速打卡下班';
-      primaryReason = `只用 ${elapsedSec} 秒詠唱 ${mvpHero.wordsSubmittedCount} 詞就把首領光速放倒（最高單擊 ${mvpStats.highestSingleHit.toLocaleString()}），三分鐘限時根本多給的！`;
+      primaryReason = `只用 ${elapsedSec} 秒詠唱 ${mvpHero.wordsSubmittedCount} 詞就把首領光速放倒（最高單擊 ${mvpStats.highestSingleHit.toLocaleString()}），四分鐘限時根本多給的！`;
     } else {
       mvpBadge = isPvpDuel ? '單挑鍵盤戰神' : '符文討伐王牌';
       primaryReason = `單騎上陣詠唱 ${mvpHero.wordsSubmittedCount} 詞、施放 ${mvpStats.skillsCast} 次職業技能，以 ${mvpStats.damageDealt.toLocaleString()} 點總輸出漂亮${isPvpDuel ? '收服對手' : '擊倒首領'}！`;

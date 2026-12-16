@@ -71,7 +71,7 @@ export function SettingsModal({
       aria-labelledby="settings-modal-title"
     >
       <div
-        className="hd2d-panel rounded-xl p-5 sm:p-6 max-w-md w-full border-[#e0b354]/55 shadow-[0_24px_64px_rgba(0,0,0,0.7)] space-y-5"
+        className="hd2d-panel rounded-xl p-4 sm:p-6 max-w-md w-full max-h-[90dvh] overflow-y-auto border-[#e0b354]/55 shadow-[0_24px_64px_rgba(0,0,0,0.7)] space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-4 pb-3.5 border-b border-[#e0b354]/20">

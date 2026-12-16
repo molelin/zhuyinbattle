@@ -104,6 +104,15 @@ export function ZhuyinPoolPanel({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestSeqRef = useRef(0);
   const candSeqRef = useRef(0);
+  const syncRafRef = useRef<number | null>(null);
+  const syncTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (syncRafRef.current !== null) cancelAnimationFrame(syncRafRef.current);
+      if (syncTimeoutRef.current !== null) window.clearTimeout(syncTimeoutRef.current);
+    };
+  }, []);
 
   const initials = useMemo(() => pool.filter((t) => t.kind === 'initial'), [pool]);
   const medials = useMemo(() => pool.filter((t) => t.kind === 'medial'), [pool]);
@@ -152,6 +161,7 @@ export function ZhuyinPoolPanel({
   const pendingKey = pendingSyllables.join(' ');
   useEffect(() => {
     if (inputMode !== 'pool' || pendingSyllables.length < 2 || paused || disabled) {
+      candSeqRef.current += 1;
       setWordCandidates([]);
       setLoadingCandidates(false);
       return;
@@ -187,14 +197,17 @@ export function ZhuyinPoolPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputMode, pendingKey, usedKey, weaknessKey, paused, disabled]);
 
-  // Clear pending state on pause to prevent pause-cheating
+  // Clear pending state on pause/disable to prevent pause-cheating or stale highlights
   useEffect(() => {
-    if (paused) {
+    if (paused || disabled) {
       inputRef.current?.blur();
       setIsComposing(false);
       setComposingText('');
       setVerification(null);
       setVerifying(false);
+      if (disabled) {
+        setDraft(EMPTY_SYLLABLE_DRAFT);
+      }
       requestSeqRef.current += 1;
       candSeqRef.current += 1;
     } else if (!disabled && inputMode === 'keyboard') {
@@ -205,13 +218,51 @@ export function ZhuyinPoolPanel({
     }
   }, [paused, disabled, inputMode]);
 
+  const clearKeyboardTransientState = useCallback(() => {
+    setIsComposing(false);
+    setComposingText('');
+    setVerification(null);
+    setVerifying(false);
+    setLocalKeyboardError(null);
+    requestSeqRef.current += 1;
+  }, []);
+
+  const syncKeyboardInputFromDom = useCallback(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const domVal = el.value;
+    if (!domVal) {
+      setInputText('');
+      clearKeyboardTransientState();
+      return;
+    }
+    setInputText(domVal);
+    setComposingText((prev) => (prev && domVal.includes(prev) ? prev : ''));
+  }, [clearKeyboardTransientState]);
+
+  const scheduleDomInputSync = useCallback(() => {
+    if (syncRafRef.current !== null) cancelAnimationFrame(syncRafRef.current);
+    if (syncTimeoutRef.current !== null) window.clearTimeout(syncTimeoutRef.current);
+    syncRafRef.current = requestAnimationFrame(() => {
+      syncRafRef.current = null;
+      syncKeyboardInputFromDom();
+    });
+    syncTimeoutRef.current = window.setTimeout(() => {
+      syncTimeoutRef.current = null;
+      syncKeyboardInputFromDom();
+    }, 35);
+  }, [syncKeyboardInputFromDom]);
+
   // --- Physical Keyboard Mode Live Verification ---
   const effectiveInputText = useMemo(() => {
-    if (composingText && !inputText.includes(composingText)) {
+    if (!isComposing || !composingText) {
+      return inputText;
+    }
+    if (!inputText.includes(composingText)) {
       return `${inputText}${composingText}`;
     }
-    return inputText || composingText;
-  }, [inputText, composingText]);
+    return inputText;
+  }, [inputText, isComposing, composingText]);
 
   const liveZhuyinSymbols = useMemo(() => {
     const list: string[] = [];
@@ -232,6 +283,7 @@ export function ZhuyinPoolPanel({
     if (inputMode !== 'keyboard') return;
     const trimmed = committedChineseText;
     if (!trimmed || disabled || paused) {
+      requestSeqRef.current += 1;
       setVerification(null);
       setVerifying(false);
       return;
@@ -261,7 +313,10 @@ export function ZhuyinPoolPanel({
       }
     }, 120);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      requestSeqRef.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputMode, committedChineseText, poolKey, usedKey, wildcardCount, disabled, paused]);
 
@@ -274,30 +329,37 @@ export function ZhuyinPoolPanel({
     }
   }, [wordFeedback]);
 
+  const activeVerification = useMemo(() => {
+    if (!committedChineseText || !verification || verification.word !== committedChineseText) {
+      return null;
+    }
+    return verification;
+  }, [committedChineseText, verification]);
+
   const keyboardHighlightedSymbols = useMemo(() => {
     const set = new Set<string>();
     for (const s of liveZhuyinSymbols) set.add(s);
-    if (verification?.usedSymbols) {
-      for (const s of verification.usedSymbols) set.add(s);
+    if (activeVerification?.usedSymbols) {
+      for (const s of activeVerification.usedSymbols) set.add(s);
     }
     return set;
-  }, [liveZhuyinSymbols, verification]);
+  }, [liveZhuyinSymbols, activeVerification]);
 
   const verificationMissingSymbols = useMemo(() => {
-    if (!verification || verification.valid) return [];
+    if (!activeVerification || activeVerification.valid) return [];
     const seen = new Set<string>();
-    for (const cc of verification.charChecks ?? []) {
+    for (const cc of activeVerification.charChecks ?? []) {
       for (const m of cc.missing ?? []) {
         seen.add(m);
       }
     }
     return Array.from(seen);
-  }, [verification]);
+  }, [activeVerification]);
 
   const verificationHitsWeakness = useMemo(() => {
-    if (!verification || !verification.valid || bossWeaknessSet.size === 0) return false;
-    return verification.usedSymbols.some((s) => bossWeaknessSet.has(s));
-  }, [verification, bossWeaknessSet]);
+    if (!activeVerification || !activeVerification.valid || bossWeaknessSet.size === 0) return false;
+    return activeVerification.usedSymbols.some((s) => bossWeaknessSet.has(s));
+  }, [activeVerification, bossWeaknessSet]);
 
   const isRecentlyUnlocked = (sym: string) => {
     if (!lastUnlocked || lastUnlocked.symbol !== sym) return false;
@@ -406,15 +468,19 @@ export function ZhuyinPoolPanel({
     }
   }, [canSubmitPoolWord, committedChars, pendingSyllables.length, primaryAutoCandidate, submitComposedWord]);
 
-  // Allow Backspace & Enter on desktop even when using clickable Zhuyin rune pool mode
+  // Allow Backspace, Escape & Enter on desktop even when using clickable Zhuyin rune pool mode
   useEffect(() => {
     if (inputMode !== 'pool' || paused || disabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      if (e.key === 'Backspace' && hasPoolBuffer) {
+      if ((e.key === 'Backspace' || e.code === 'Backspace') && hasPoolBuffer) {
         e.preventDefault();
         handlePoolBackspace();
+      } else if ((e.key === 'Escape' || e.code === 'Escape') && hasPoolBuffer) {
+        e.preventDefault();
+        sound.playCursor();
+        clearPoolComposer();
       } else if (e.key === 'Enter' && canSubmitPoolWord) {
         e.preventDefault();
         handlePoolSubmitClick();
@@ -422,7 +488,16 @@ export function ZhuyinPoolPanel({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inputMode, paused, disabled, hasPoolBuffer, canSubmitPoolWord, handlePoolBackspace, handlePoolSubmitClick]);
+  }, [
+    inputMode,
+    paused,
+    disabled,
+    hasPoolBuffer,
+    canSubmitPoolWord,
+    handlePoolBackspace,
+    clearPoolComposer,
+    handlePoolSubmitClick,
+  ]);
 
   // --- Keyboard Mode Submit ---
   const handleKeyboardSubmit = (e?: React.FormEvent) => {
@@ -514,7 +589,7 @@ export function ZhuyinPoolPanel({
         type="button"
         disabled={disabled || !isLit}
         onClick={() => handleTileClick(tile.symbol)}
-        className={`relative inline-flex items-center justify-center min-w-[1.85rem] h-7 px-1 rounded border font-bold text-[13px] select-none transition-all duration-150 ${
+        className={`relative inline-flex items-center justify-center min-w-[2.05rem] h-8 sm:min-w-[1.85rem] sm:h-7 px-1 rounded border font-bold text-sm sm:text-[13px] select-none transition-all duration-150 ${
           isSelected
             ? 'bg-[#e0b354] border-[#fef08a] text-[#0d1018] shadow-[0_0_12px_rgba(250,204,21,0.85)] ring-2 ring-[#fef08a]/80 scale-105 z-10 cursor-pointer'
             : isGuiding
@@ -584,6 +659,8 @@ export function ZhuyinPoolPanel({
           type="button"
           onClick={() => {
             sound.playCursor();
+            clearKeyboardTransientState();
+            setDraft(EMPTY_SYLLABLE_DRAFT);
             setInputMode((prev) => (prev === 'pool' ? 'keyboard' : 'pool'));
           }}
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#3a4663] bg-[#141a2a] text-[11px] font-semibold text-[#cbd5e1] hover:border-[#e0b354] hover:text-[#fef08a] transition-colors cursor-pointer shrink-0"
@@ -826,17 +903,80 @@ export function ZhuyinPoolPanel({
                       setComposingText(e.data ?? '');
                     }}
                     onCompositionUpdate={(e) => {
-                      setComposingText(e.data ?? '');
+                      const data = e.data ?? '';
+                      const domVal = e.currentTarget.value;
+                      setComposingText(data);
+                      if (!data && !domVal) {
+                        setInputText('');
+                        clearKeyboardTransientState();
+                      } else {
+                        setIsComposing(Boolean(data || domVal));
+                      }
                     }}
                     onCompositionEnd={(e) => {
+                      const domVal = e.currentTarget.value;
                       setIsComposing(false);
                       setComposingText('');
-                      setInputText(e.currentTarget.value);
+                      setInputText(domVal);
                       setLocalKeyboardError(null);
+                      if (!domVal.replace(/[ㄅ-ㄦˊˇˋ˙\s]/g, '').trim()) {
+                        setVerification(null);
+                        setVerifying(false);
+                        requestSeqRef.current += 1;
+                      }
                     }}
                     onChange={(e) => {
-                      setInputText(e.target.value);
+                      const val = e.target.value;
+                      const nativeEvt = e.nativeEvent as InputEvent | undefined;
+                      const nativeComposing = Boolean(nativeEvt?.isComposing);
+                      const isDeleteAction = Boolean(nativeEvt?.inputType?.startsWith('delete'));
+                      setInputText(val);
                       setLocalKeyboardError(null);
+                      if (!val) {
+                        clearKeyboardTransientState();
+                      } else if (!nativeComposing) {
+                        setIsComposing(false);
+                        setComposingText('');
+                      } else {
+                        setIsComposing(true);
+                        setComposingText((prev) => {
+                          if (isDeleteAction) return '';
+                          return prev && val.includes(prev) ? prev : '';
+                        });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Backspace' ||
+                        e.key === 'Delete' ||
+                        e.key === 'Escape' ||
+                        e.code === 'Backspace' ||
+                        e.code === 'Delete' ||
+                        e.code === 'Escape'
+                      ) {
+                        scheduleDomInputSync();
+                      }
+                    }}
+                    onKeyUp={(e) => {
+                      if (
+                        e.key === 'Backspace' ||
+                        e.key === 'Delete' ||
+                        e.key === 'Escape' ||
+                        e.code === 'Backspace' ||
+                        e.code === 'Delete' ||
+                        e.code === 'Escape'
+                      ) {
+                        scheduleDomInputSync();
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const domVal = e.currentTarget.value;
+                      setIsComposing(false);
+                      setComposingText('');
+                      setInputText(domVal);
+                      if (!domVal) {
+                        clearKeyboardTransientState();
+                      }
                     }}
                     placeholder={
                       disabled
@@ -844,17 +984,10 @@ export function ZhuyinPoolPanel({
                         : '直接輸入繁中詞語、聖經詞或成語，按 Enter 集能破盾…'
                     }
                     autoFocus
-                    className={`w-full h-9 px-3 pr-8 rounded-md border text-sm font-semibold text-[#f3efe6] placeholder:text-[#64748b] placeholder:text-xs placeholder:font-normal focus:outline-none disabled:opacity-45 transition-colors ${
-                      localKeyboardError ||
-                      (committedChineseText &&
-                        verification &&
-                        verification.word === committedChineseText &&
-                        !verification.valid)
+                    className={`w-full h-9 px-3 pr-8 rounded-md border text-base sm:text-sm font-semibold text-[#f3efe6] placeholder:text-[#64748b] placeholder:text-xs placeholder:font-normal focus:outline-none disabled:opacity-45 transition-colors ${
+                      localKeyboardError || (activeVerification && !activeVerification.valid)
                         ? 'bg-[#1b0e13] border-[#fb7185] focus:border-[#fb7185]'
-                        : committedChineseText &&
-                            verification &&
-                            verification.word === committedChineseText &&
-                            verification.valid
+                        : activeVerification && activeVerification.valid
                           ? 'bg-[#0d1d19] border-[#34d399] focus:border-[#34d399]'
                           : skin.inputClass
                     }`}
@@ -1070,13 +1203,13 @@ export function ZhuyinPoolPanel({
             </form>
           )}
 
-          {/* SMART-DIMMING INTERACTIVE ZHUYIN RUNE MATRIX + RIGHT-HAND ACTION KEYPAD */}
-          <div className="flex items-stretch gap-2">
+          {/* SMART-DIMMING INTERACTIVE ZHUYIN RUNE MATRIX + RESPONSIVE ACTION KEYPAD */}
+          <div className="flex flex-col sm:flex-row items-stretch gap-1.5 sm:gap-2">
             <div className="flex-1 min-w-0 space-y-1">
               {/* Row 1: 聲母 */}
               <div className="flex items-start gap-1.5">
                 <span
-                  className={`text-[10px] font-semibold w-7 shrink-0 pt-1.5 select-none ${skin.rowLabelClass}`}
+                  className={`text-[10px] font-semibold w-7 shrink-0 pt-2 sm:pt-1.5 select-none ${skin.rowLabelClass}`}
                 >
                   聲母
                 </span>
@@ -1099,11 +1232,11 @@ export function ZhuyinPoolPanel({
                 </div>
 
                 {inputMode === 'pool' && (
-                  <div className="flex items-center gap-1 pl-2 border-l border-[#2e3a56]">
-                    <span className="text-[10px] font-semibold text-[#7dd3fc] shrink-0 select-none">
+                  <div className="flex items-center gap-1 pl-0 sm:pl-2 sm:border-l border-[#2e3a56]">
+                    <span className="text-[10px] font-semibold text-[#7dd3fc] w-7 sm:w-auto shrink-0 select-none">
                       聲調
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {ZHUYIN_TONES.map((t) => {
                         const isToneLit = lighting.litTones.has(t.tone);
                         return (
@@ -1112,7 +1245,7 @@ export function ZhuyinPoolPanel({
                             type="button"
                             disabled={disabled || !isToneLit}
                             onClick={() => handleToneClick(t.tone)}
-                            className={`inline-flex items-center justify-center h-7 px-2 min-w-[2rem] rounded border text-xs font-black select-none transition-all duration-150 ${
+                            className={`inline-flex items-center justify-center h-8 sm:h-7 px-2 min-w-[2.1rem] sm:min-w-[2rem] rounded border text-xs font-black select-none transition-all duration-150 ${
                               isToneLit
                                 ? 'bg-[#12334d] border-[#38bdf8] text-[#e0f2fe] shadow-[0_0_10px_rgba(56,189,248,0.6)] hover:bg-[#1a486b] hover:scale-105 active:scale-95 cursor-pointer'
                                 : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 cursor-not-allowed'
@@ -1131,7 +1264,7 @@ export function ZhuyinPoolPanel({
               {/* Row 3: 韻母 */}
               <div className="flex items-start gap-1.5">
                 <span
-                  className={`text-[10px] font-semibold w-7 shrink-0 pt-1.5 select-none ${skin.rowLabelClass}`}
+                  className={`text-[10px] font-semibold w-7 shrink-0 pt-2 sm:pt-1.5 select-none ${skin.rowLabelClass}`}
                 >
                   韻母
                 </span>
@@ -1141,18 +1274,20 @@ export function ZhuyinPoolPanel({
               </div>
             </div>
 
-            {/* Right-Hand Action Keypad beside Zhuyin Tiles (Backspace / Clear / Submit) */}
+            {/* Action Keypad: Bottom thumb bar on mobile portrait (< sm), right-hand keypad on landscape/desktop (sm+) */}
             {inputMode === 'pool' && (
-              <div className="shrink-0 w-[4.75rem] sm:w-[5.25rem] pl-2 border-l border-[#2a344c]/80 flex flex-col gap-1">
-                <div className="grid grid-cols-2 gap-1">
+              <div className="shrink-0 pt-1.5 sm:pt-0 border-t sm:border-t-0 sm:w-[5rem] sm:pl-2 sm:border-l border-[#2a344c]/80 grid grid-cols-4 sm:flex sm:flex-col gap-1.5 sm:gap-1">
+                <div className="col-span-2 sm:col-span-1 grid grid-cols-2 gap-1.5 sm:gap-1">
                   <button
                     type="button"
                     disabled={disabled || !hasPoolBuffer}
                     onClick={handlePoolBackspace}
-                    className="inline-flex items-center justify-center h-7 rounded border border-[#33405c] bg-[#141a29] text-[#cbd5e1] hover:border-[#e0b354] hover:text-white disabled:opacity-35 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 h-9 sm:h-7 rounded border border-[#33405c] bg-[#141a29] text-[#cbd5e1] hover:border-[#e0b354] hover:text-white disabled:opacity-35 cursor-pointer text-xs sm:text-[11px]"
                     title="倒退一格 (Backspace)"
+                    aria-label="倒退一格"
                   >
                     <Delete className="w-3.5 h-3.5" />
+                    <span className="sm:hidden">倒退</span>
                   </button>
 
                   <button
@@ -1162,10 +1297,12 @@ export function ZhuyinPoolPanel({
                       sound.playCursor();
                       clearPoolComposer();
                     }}
-                    className="inline-flex items-center justify-center h-7 rounded border border-[#33405c] bg-[#141a29] text-[#94a3b8] hover:border-[#fb7185] hover:text-[#fecdd3] disabled:opacity-35 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 h-9 sm:h-7 rounded border border-[#33405c] bg-[#141a29] text-[#94a3b8] hover:border-[#fb7185] hover:text-[#fecdd3] disabled:opacity-35 cursor-pointer text-xs sm:text-[11px]"
                     title="清空目前拼音"
+                    aria-label="清空目前拼音"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="sm:hidden">清空</span>
                   </button>
                 </div>
 
@@ -1173,7 +1310,7 @@ export function ZhuyinPoolPanel({
                   type="button"
                   disabled={!canSubmitPoolWord}
                   onClick={handlePoolSubmitClick}
-                  className={`flex-1 min-h-[3.25rem] inline-flex flex-col items-center justify-center gap-0.5 px-1.5 rounded-md font-bold text-xs leading-tight disabled:opacity-35 transition-colors cursor-pointer ${skin.submitBtnClass}`}
+                  className={`col-span-2 sm:col-span-1 h-9 sm:h-auto sm:flex-1 sm:min-h-[3.25rem] inline-flex sm:flex-col items-center justify-center gap-1 sm:gap-0.5 px-2 sm:px-1.5 rounded-md font-bold text-xs leading-tight disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap ${skin.submitBtnClass}`}
                   title="送出目前組好的詞彙集能攻擊 (Enter)"
                 >
                   <Send className="w-3.5 h-3.5" />
