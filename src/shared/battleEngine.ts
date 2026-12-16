@@ -18,12 +18,16 @@ import {
   generateVocabularyWeaknesses,
   getBossPartyScaling,
 } from './jobs.ts';
+import { LAMB_SKILLS, LOST_LAMB_DEFS } from './lambPets.ts';
 import type {
   ActionAnimation,
+  AstralDecreeKind,
+  BattleLambPetState,
   BattleLogEntry,
   BattleMvpSummary,
   BattleState,
   BossIntent,
+  BossMechanicState,
   Combatant,
   CombatantBattleStats,
   CombatantRadarScores,
@@ -31,8 +35,10 @@ import type {
   CombatantWordMix,
   CreativeAwardTone,
   DictionarySettings,
+  EquippedLambPet,
   FloatingEvent,
   GameMode,
+  HeatedTileEntry,
   JobId,
   RoomSlot,
   StageId,
@@ -42,6 +48,153 @@ import type {
   WordSubmitFeedback,
   ZhuyinTile,
 } from './types.ts';
+
+const STAGE1_REGEN_CHANNEL_MS = 8_000;
+const STAGE1_REGEN_TICK_MS = 2_000;
+const STAGE1_REGEN_COOLDOWN_MS = 22_000;
+
+const STAGE2_BREATH_CHARGE_P1_MS = 14_000;
+const STAGE2_BREATH_CHARGE_P2_MS = 12_000;
+const STAGE2_BREATH_COOLDOWN_P1_MS = 26_000;
+const STAGE2_BREATH_COOLDOWN_P2_MS = 22_000;
+const STAGE2_LAVA_TILE_DURATION_MS = 22_000;
+const STAGE2_LAVA_COOLDOWN_P1_MS = 17_000;
+const STAGE2_LAVA_COOLDOWN_P2_MS = 14_000;
+
+const STAGE3_DECREE_DURATION_MS = 18_000;
+const STAGE3_ABSORB_INTERVAL_MS = 20_000;
+const STAGE3_MIN_SAFE_POOL_SIZE = 8;
+
+export const REVIVE_BASE_DURATION_MS = 8_000;
+export const REVIVE_LAMB_SPEED_MULTIPLIER = 0.5;
+const REVIVE_DECAY_RATE = 0.35;
+const REVIVE_POST_INVINCIBLE_MS = 3_000;
+const REVIVE_HP_RATIO_COOP = 0.48;
+const REVIVE_HP_RATIO_PVP = 0.35;
+const LAMB_PAT_COOLDOWN_MS = 22_000;
+
+export function getActiveSilencedSymbol(bossMechanic?: BossMechanicState): string | null {
+  if (bossMechanic?.activeDecree === 'silence_symbol' && bossMechanic.silencedSymbol) {
+    return bossMechanic.silencedSymbol;
+  }
+  return null;
+}
+
+export function getEffectivePoolForVerification(
+  pool: ZhuyinTile[],
+  bossMechanic?: BossMechanicState,
+): ZhuyinTile[] {
+  const silenced = getActiveSilencedSymbol(bossMechanic);
+  if (!silenced) return pool;
+  return pool.filter((t) => t.kind === 'wildcard' || t.symbol !== silenced);
+}
+
+function getAstralDecreeLabel(decree: AstralDecreeKind, silencedSymbol?: string | null): string {
+  if (decree === 'long_word') return '長言之律（3字+增傷破盾）';
+  if (decree === 'bible_trial') return '聖言試煉（僅聖經詞有效・爆發回血）';
+  return silencedSymbol ? `失語靜默（封鎖「${silencedSymbol}」）` : '失語靜默';
+}
+
+function pickSilenceSymbolFromPools(
+  poolsByCombatantId: Record<string, ZhuyinTile[]>,
+  combatants: Combatant[],
+  prevSymbol?: string | null,
+): string | null {
+  const heroes = combatants.filter((c) => c.alive && c.team === 'party');
+  const freq = new Map<string, number>();
+  for (const hero of heroes) {
+    const pool = (poolsByCombatantId[hero.id] ?? []).filter((t) => t.kind !== 'wildcard');
+    if (pool.length <= STAGE3_MIN_SAFE_POOL_SIZE) continue;
+    for (const tile of pool) {
+      if (tile.kind === 'medial') continue; // never silence medials ㄧㄨㄩ
+      freq.set(tile.symbol, (freq.get(tile.symbol) ?? 0) + 1);
+    }
+  }
+  const candidates = Array.from(freq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([sym]) => sym)
+    .filter((sym) => sym !== prevSymbol);
+  if (candidates.length === 0) return null;
+  const topSlice = candidates.slice(0, Math.min(5, candidates.length));
+  return topSlice[Math.floor(Math.random() * topSlice.length)];
+}
+
+function pickNextAstralDecree(
+  prevDecree: AstralDecreeKind | null | undefined,
+  prevSilenced: string | null | undefined,
+  dictSettings: DictionarySettings,
+  poolsByCombatantId: Record<string, ZhuyinTile[]>,
+  combatants: Combatant[],
+): { decree: AstralDecreeKind; silencedSymbol: string | null } {
+  const order: AstralDecreeKind[] = dictSettings.bible
+    ? ['long_word', 'bible_trial', 'silence_symbol']
+    : ['long_word', 'silence_symbol'];
+  const prevIdx = prevDecree ? order.indexOf(prevDecree) : -1;
+  const nextDecree = order[(prevIdx + 1) % order.length];
+  if (nextDecree === 'silence_symbol') {
+    const sym = pickSilenceSymbolFromPools(poolsByCombatantId, combatants, prevSilenced);
+    if (!sym) {
+      return { decree: 'long_word', silencedSymbol: null };
+    }
+    return { decree: 'silence_symbol', silencedSymbol: sym };
+  }
+  return { decree: nextDecree, silencedSymbol: null };
+}
+
+function pickAbsorbableTileFromPool(pool: ZhuyinTile[]): ZhuyinTile | null {
+  const nonWild = pool.filter((t) => t.kind !== 'wildcard');
+  if (nonWild.length <= STAGE3_MIN_SAFE_POOL_SIZE) return null;
+
+  const initials = nonWild.filter((t) => t.kind === 'initial');
+  const medials = nonWild.filter((t) => t.kind === 'medial');
+  const finals = nonWild.filter((t) => t.kind === 'final');
+
+  const removable: ZhuyinTile[] = [];
+  if (initials.length > 3) removable.push(...initials);
+  if (finals.length > 3) removable.push(...finals);
+  if (removable.length === 0 && medials.length > 2) removable.push(...medials);
+  if (removable.length === 0) {
+    if (initials.length > 2) removable.push(...initials);
+    if (finals.length > 2) removable.push(...finals);
+  }
+  if (removable.length === 0) return null;
+  return removable[Math.floor(Math.random() * removable.length)];
+}
+
+function createInitialBossMechanic(
+  mode: GameMode,
+  stageId: StageId,
+): BossMechanicState | undefined {
+  if (mode === 'pvp') return undefined;
+  if (stageId === 'ancient_forest') {
+    return {
+      regenCooldownMs: 0,
+      regenChannelMs: 0,
+      regenChannelMaxMs: STAGE1_REGEN_CHANNEL_MS,
+      regenTickAccumMs: 0,
+    };
+  }
+  if (stageId === 'ember_ruins') {
+    return {
+      breathCooldownMs: 20_000,
+      breathChargeMs: 0,
+      breathChargeMaxMs: STAGE2_BREATH_CHARGE_P1_MS,
+      lavaCooldownMs: 12_000,
+      heatedTilesByCombatantId: {},
+    };
+  }
+  // astral_sanctum: Phase 1 starts immediately with 星界律法 (長言之律)
+  return {
+    activeDecree: 'long_word',
+    decreeRemainingMs: STAGE3_DECREE_DURATION_MS,
+    decreeMaxMs: STAGE3_DECREE_DURATION_MS,
+    silencedSymbol: null,
+    absorbCooldownMs: STAGE3_ABSORB_INTERVAL_MS,
+    absorbIntervalMs: STAGE3_ABSORB_INTERVAL_MS,
+    lastAbsorbedEvent: null,
+    absorbedCountByCombatantId: {},
+  };
+}
 
 function createEmptyBattleStats(): CombatantBattleStats {
   return {
@@ -227,8 +380,9 @@ export function createInitialBattleState(params: {
   stageId: StageId;
   dictSettings: DictionarySettings;
   slots: RoomSlot[];
+  lambPets?: EquippedLambPet[];
 }): BattleState {
-  const { mode, stageId, dictSettings, slots } = params;
+  const { mode, stageId, dictSettings, slots, lambPets: equippedLambs } = params;
   const heroes = slots.map((s) => createHeroCombatant(s, mode, dictSettings));
   const boss = mode === 'pvp' ? [] : [createBossCombatant(stageId, heroes.length, dictSettings)];
   const combatants = [...heroes, ...boss];
@@ -250,6 +404,29 @@ export function createInitialBattleState(params: {
     lastUnlockedByCombatantId[hero.id] = null;
   }
 
+  const now = Date.now();
+  const activeLambPets: BattleLambPetState[] =
+    mode !== 'pvp' && Array.isArray(equippedLambs) && equippedLambs.length > 0
+      ? equippedLambs.slice(0, 3).map((cfg, idx) => {
+          const def = LOST_LAMB_DEFS[cfg.lambId];
+          const skill = LAMB_SKILLS[cfg.skillId];
+          const maxCooldownMs = skill.cooldownSec * 1000;
+          return {
+            id: `lamb_${cfg.lambId}`,
+            lambId: cfg.lambId,
+            name: def.name,
+            skillId: cfg.skillId,
+            team: 'party',
+            cooldownMs: Math.min(maxCooldownMs, 5_500 + idx * 2_200),
+            maxCooldownMs,
+            actionState: 'idle',
+            targetCombatantId: null,
+            actionTimerMs: 0,
+            patReadyAt: now + 13_000 + idx * 4_500,
+          };
+        })
+      : [];
+
   const stage = STAGES[stageId];
   const partySize = Math.max(1, heroes.length);
   const scaling = getBossPartyScaling(partySize);
@@ -258,10 +435,16 @@ export function createInitialBattleState(params: {
   const atmoIntro = initialAtmosphere
     ? ` 天象：【${TIME_OF_DAY_DEFS[initialAtmosphere.timeOfDay].name}】・【${WEATHER_DEFS[initialAtmosphere.weather].name}】`
     : '';
+  const lambIntro =
+    activeLambPets.length > 0
+      ? ` 同行小羊：${activeLambPets
+          .map((p) => `${p.name}（${LAMB_SKILLS[p.skillId].name}）`)
+          .join('、')}`
+      : '';
   const introText =
     mode === 'pvp'
       ? `3 分鐘即時競技開始！連續打字集滿 0–10 能量、每詞解鎖 +1 注音，隨時施放技能對決！${atmoIntro}`
-      : `【${scaling.tierLabel}・${partySize}人】4 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！${atmoIntro}`;
+      : `【${scaling.tierLabel}・${partySize}人】4 分鐘討伐「${stage.boss.name}」（HP ${bossUnit.maxHp.toLocaleString()}・護盾 ${bossUnit.maxShields}・攻勢 ×${scaling.atbSpeedMultiplier.toFixed(2)}）開始！${atmoIntro}${lambIntro}`;
 
   const matchDurationMs = mode === 'pvp' ? PVP_MATCH_DURATION_MS : MATCH_DURATION_MS;
 
@@ -276,6 +459,7 @@ export function createInitialBattleState(params: {
     timeRemainingMs: matchDurationMs,
     bossPhase: 1,
     phaseBanner: null,
+    bossMechanic: createInitialBossMechanic(mode, stageId),
     atmosphere: initialAtmosphere,
     combatants,
     poolsByCombatantId,
@@ -292,6 +476,7 @@ export function createInitialBattleState(params: {
     totalBreaks: 0,
     totalDamageDealt: 0,
     castHistory: [],
+    ...(activeLambPets.length > 0 ? { lambPets: activeLambPets } : {}),
   };
 }
 
@@ -314,8 +499,36 @@ export function sanitizeBattleForPlayer(
       battle.lastUnlockedByCombatantId[viewerCombatantId] ?? null;
   }
 
+  let sanitizedBossMechanic = battle.bossMechanic;
+  if (battle.bossMechanic) {
+    const heatedMap = battle.bossMechanic.heatedTilesByCombatantId;
+    const filteredHeated: Record<string, HeatedTileEntry[]> | undefined = heatedMap
+      ? viewerCombatantId && heatedMap[viewerCombatantId]
+        ? { [viewerCombatantId]: heatedMap[viewerCombatantId] }
+        : {}
+      : undefined;
+
+    const lastAbs = battle.bossMechanic.lastAbsorbedEvent;
+    const filteredAbsorbed =
+      lastAbs && viewerCombatantId
+        ? {
+            ...lastAbs,
+            symbolsByCombatantId: lastAbs.symbolsByCombatantId[viewerCombatantId]
+              ? { [viewerCombatantId]: lastAbs.symbolsByCombatantId[viewerCombatantId] }
+              : {},
+          }
+        : lastAbs ?? null;
+
+    sanitizedBossMechanic = {
+      ...battle.bossMechanic,
+      ...(filteredHeated !== undefined ? { heatedTilesByCombatantId: filteredHeated } : {}),
+      ...(lastAbs !== undefined ? { lastAbsorbedEvent: filteredAbsorbed } : {}),
+    };
+  }
+
   return {
     ...battle,
+    bossMechanic: sanitizedBossMechanic,
     poolsByCombatantId,
     hintWordByCombatantId,
     lastUnlockedByCombatantId,
@@ -492,12 +705,50 @@ function checkBossPhaseTransition(battle: BattleState, now: number): BattleState
   };
 
   const combatants = battle.combatants.map((c, idx) => (idx === bossIdx ? updatedBoss : c));
-  const bannerText = `${boss.name} 進入【狂暴二階段】！護盾上限 +${scaling.phase2ShieldBonus}，弱點全面切換，攻勢加速！`;
+  let nextBossMechanic: BossMechanicState | undefined = battle.bossMechanic
+    ? { ...battle.bossMechanic }
+    : createInitialBossMechanic(battle.mode, battle.stageId);
+  let phase2MechanicNote = '攻勢加速！';
+
+  if (battle.stageId === 'ancient_forest') {
+    nextBossMechanic = {
+      ...nextBossMechanic,
+      regenCooldownMs: 10_000,
+      regenChannelMs: 0,
+      regenChannelMaxMs: STAGE1_REGEN_CHANNEL_MS,
+      regenTickAccumMs: 0,
+    };
+    phase2MechanicNote = '「古木再生」覺醒，定期詠唱回血（破盾可中斷）！';
+  } else if (battle.stageId === 'ember_ruins') {
+    nextBossMechanic = {
+      ...nextBossMechanic,
+      breathCooldownMs:
+        (nextBossMechanic?.breathChargeMs ?? 0) > 0
+          ? 0
+          : Math.min(nextBossMechanic?.breathCooldownMs ?? 20_000, 8_000),
+      lavaCooldownMs: Math.min(nextBossMechanic?.lavaCooldownMs ?? 12_000, 6_000),
+    };
+    phase2MechanicNote = '龍息蓄力與熔岩注音全面加速！';
+  } else if (battle.stageId === 'astral_sanctum') {
+    nextBossMechanic = {
+      ...nextBossMechanic,
+      activeDecree: null,
+      decreeRemainingMs: 0,
+      silencedSymbol: null,
+      absorbCooldownMs: STAGE3_ABSORB_INTERVAL_MS,
+      absorbIntervalMs: STAGE3_ABSORB_INTERVAL_MS,
+      lastAbsorbedEvent: null,
+    };
+    phase2MechanicNote = '【星界吞噬】啟動：每 20 秒將吸收旅人的一顆注音！';
+  }
+
+  const bannerText = `${boss.name} 進入【狂暴二階段】！護盾上限 +${scaling.phase2ShieldBonus}，弱點全面切換，${phase2MechanicNote}`;
 
   return {
     ...battle,
     bossPhase: 2,
     phaseBanner: { text: bannerText, timestamp: now },
+    bossMechanic: nextBossMechanic,
     combatants,
     logs: appendLog(battle.logs, getElapsedSec(battle), bannerText, 'crimson'),
     recentFloatingEvents: pushFloatingEvents(
@@ -506,6 +757,134 @@ function checkBossPhaseTransition(battle: BattleState, now: number): BattleState
       now,
     ),
   };
+}
+
+/**
+ * Resolves Boss-specific BREAK interrupt payoffs whenever a Boss's shields hit 0
+ * (invoked from both word submissions and job skill casts).
+ */
+function applyBossBreakMechanicTrigger(
+  battle: BattleState,
+  actorId: string,
+  now: number,
+): BattleState {
+  if (battle.mode === 'pvp' || !battle.bossMechanic) return battle;
+  const bossIdx = battle.combatants.findIndex((c) => c.isMonster && c.alive);
+  if (bossIdx < 0) return battle;
+  const boss = battle.combatants[bossIdx];
+  const mech = battle.bossMechanic;
+  const elapsedSec = getElapsedSec(battle);
+
+  // Stage 1: Interrupt 古木再生
+  if (battle.stageId === 'ancient_forest' && (mech.regenChannelMs ?? 0) > 0) {
+    return {
+      ...battle,
+      bossMechanic: {
+        ...mech,
+        regenChannelMs: 0,
+        regenTickAccumMs: 0,
+        regenCooldownMs: STAGE1_REGEN_COOLDOWN_MS,
+      },
+      logs: appendLog(
+        battle.logs,
+        elapsedSec,
+        `破防成功！打斷了 ${boss.name} 的【古木再生】詠唱！`,
+        'gold',
+      ),
+      recentFloatingEvents: pushFloatingEvents(
+        battle.recentFloatingEvents,
+        [{ targetId: boss.id, value: '中斷古木再生!', tone: 'break' }],
+        now,
+      ),
+    };
+  }
+
+  // Stage 2: Interrupt 焚城龍息蓄力 -> 龍息反噬 bonus damage!
+  if (battle.stageId === 'ember_ruins' && (mech.breathChargeMs ?? 0) > 0) {
+    const backlashDmg = Math.max(80, Math.round(boss.maxHp * 0.08));
+    const dmgRes = applyDamageWithShield(boss, backlashDmg);
+    const combatants = battle.combatants.map((c, idx) => {
+      if (idx === bossIdx) {
+        const prevStats = c.stats ?? createEmptyBattleStats();
+        return {
+          ...c,
+          hp: dmgRes.nextHp,
+          alive: dmgRes.nextAlive,
+          stats: {
+            ...prevStats,
+            damageTaken: (prevStats.damageTaken ?? 0) + dmgRes.hpDamage,
+          },
+          buffs: { ...c.buffs, shieldHp: dmgRes.nextShieldHp },
+        };
+      }
+      if (c.id === actorId) {
+        const prevStats = c.stats ?? createEmptyBattleStats();
+        return {
+          ...c,
+          stats: {
+            ...prevStats,
+            damageDealt: prevStats.damageDealt + dmgRes.hpDamage,
+            highestSingleHit: Math.max(prevStats.highestSingleHit, dmgRes.hpDamage),
+            landedKillingBlow: Boolean(prevStats.landedKillingBlow || (boss.alive && !dmgRes.nextAlive)),
+          },
+        };
+      }
+      return c;
+    });
+
+    return {
+      ...battle,
+      combatants,
+      totalDamageDealt: battle.totalDamageDealt + dmgRes.hpDamage,
+      bossMechanic: {
+        ...mech,
+        breathChargeMs: 0,
+        breathCooldownMs:
+          battle.bossPhase === 2 ? STAGE2_BREATH_COOLDOWN_P2_MS : STAGE2_BREATH_COOLDOWN_P1_MS,
+      },
+      logs: appendLog(
+        battle.logs,
+        elapsedSec,
+        `【龍息反噬】成功破防打斷焚城龍息！熾熱能量倒灌，對 ${boss.name} 造成額外 ${dmgRes.hpDamage} 點重傷！`,
+        'gold',
+      ),
+      recentFloatingEvents: pushFloatingEvents(
+        battle.recentFloatingEvents,
+        [{ targetId: boss.id, value: `龍息反噬 -${dmgRes.hpDamage}!`, tone: 'crit' }],
+        now,
+      ),
+    };
+  }
+
+  // Stage 3 Phase 1: Breaking boss immediately dispels 失語靜默
+  if (
+    battle.stageId === 'astral_sanctum' &&
+    battle.bossPhase === 1 &&
+    mech.activeDecree === 'silence_symbol' &&
+    mech.silencedSymbol
+  ) {
+    const freed = mech.silencedSymbol;
+    return {
+      ...battle,
+      bossMechanic: {
+        ...mech,
+        silencedSymbol: null,
+      },
+      logs: appendLog(
+        battle.logs,
+        elapsedSec,
+        `破防成功！星界結界粉碎，解除了注音「${freed}」的失語靜默！`,
+        'gold',
+      ),
+      recentFloatingEvents: pushFloatingEvents(
+        battle.recentFloatingEvents,
+        [{ targetId: boss.id, value: '破除靜默!', tone: 'buff' }],
+        now,
+      ),
+    };
+  }
+
+  return battle;
 }
 
 function getDefaultEnemyTarget(battle: BattleState, actor: Combatant, preferredId?: string): Combatant | null {
@@ -557,6 +936,9 @@ export function submitHeroWord(
   if (battle.status !== 'ongoing') return makeError('戰鬥已經結束。');
   if (battle.paused) return makeError('遊戲暫停中，請先按繼續戰鬥。');
   if (!actor || !actor.alive) return makeError('角色無法行動。');
+  if (battle.reviveState?.activeRescuerToTarget?.[actor.id]) {
+    return makeError('正在長按復活隊友中，放開後才能輸入送詞！');
+  }
   if (battle.usedWords.includes(params.verifiedWord.word)) {
     return makeError(`「${params.verifiedWord.word}」本場已經使用過了，請換一個詞！`);
   }
@@ -565,6 +947,12 @@ export function submitHeroWord(
   const isBibleAndIdiom = Boolean(word.isBible && word.isIdiom);
   const isIdiom = Boolean(word.isIdiom || word.category === 'idiom');
   const isBible = Boolean(word.isBible || word.category === 'bible');
+
+  // Stage 3 Phase 1: 失語靜默 guard (authoritative check)
+  const silencedSym = getActiveSilencedSymbol(battle.bossMechanic);
+  if (silencedSym && word.tiles.includes(silencedSym)) {
+    return makeError(`【失語靜默】目前封鎖了注音「${silencedSym}」，請避開此注音組詞或破盾解除！`);
+  }
 
   // 1. Compute base integer Energy gain (0–10 scale)
   let energyGain = word.word.length >= 4 ? 3 : word.word.length === 3 ? 2 : 1;
@@ -583,6 +971,65 @@ export function submitHeroWord(
   if (hitWeakness) {
     energyGain += 1;
     shieldsToBreak = isBibleAndIdiom || hitWeaknesses.length >= 2 ? 2 : 1;
+  }
+
+  // 2b. Boss signature mechanic word modifiers (Stage 2 Overheated Lava Tiles & Stage 3 Phase 1 Astral Decrees)
+  let bossMechanicDmgMult = 1.0;
+  let astralBiblePartyBonus = false;
+  let blockedByBibleTrial = false;
+  let consumedLavaSymbols: string[] = [];
+  let nextBossMechanic: BossMechanicState | undefined = battle.bossMechanic
+    ? { ...battle.bossMechanic }
+    : undefined;
+  const mechanicNotes: string[] = [];
+
+  if (battle.mode !== 'pvp' && nextBossMechanic) {
+    // Stage 2: 過熱熔岩注音 — consuming >=1 heated tile grants +30% DMG & +1 shield break!
+    if (battle.stageId === 'ember_ruins' && nextBossMechanic.heatedTilesByCombatantId) {
+      const myHeated = nextBossMechanic.heatedTilesByCombatantId[actor.id] ?? [];
+      const matched = myHeated.filter((h) => word.tiles.includes(h.symbol));
+      if (matched.length > 0) {
+        consumedLavaSymbols = matched.map((h) => h.symbol);
+        const remainingHeated = myHeated.filter((h) => !consumedLavaSymbols.includes(h.symbol));
+        nextBossMechanic = {
+          ...nextBossMechanic,
+          heatedTilesByCombatantId: {
+            ...nextBossMechanic.heatedTilesByCombatantId,
+            [actor.id]: remainingHeated,
+          },
+        };
+        bossMechanicDmgMult *= 1.3;
+        shieldsToBreak += 1;
+        mechanicNotes.push(`熔岩注音「${consumedLavaSymbols.join('、')}」增傷 +30%・破盾 +1`);
+      }
+    }
+
+    // Stage 3 Phase 1: 星界律法
+    if (battle.stageId === 'astral_sanctum' && battle.bossPhase === 1) {
+      if (nextBossMechanic.activeDecree === 'long_word') {
+        if (word.word.length >= 3) {
+          bossMechanicDmgMult *= 1.45;
+          shieldsToBreak += 1;
+          mechanicNotes.push('長言之律：3字+增傷 +45%・破盾 +1');
+        } else {
+          bossMechanicDmgMult *= 0.8;
+          mechanicNotes.push('長言之律：二字詞威力 -20%');
+        }
+      } else if (nextBossMechanic.activeDecree === 'bible_trial') {
+        if (isBible) {
+          bossMechanicDmgMult *= 1.55;
+          shieldsToBreak += 1;
+          astralBiblePartyBonus = true;
+          mechanicNotes.push('聖言試煉：律法反震 +55%・全隊回血充能');
+        } else {
+          blockedByBibleTrial = true;
+          mechanicNotes.push('聖言試煉：非聖經詞無傷害（仍獲能量與注音）');
+        }
+      } else if (nextBossMechanic.activeDecree === 'silence_symbol' && silencedSym) {
+        energyGain += 1;
+        mechanicNotes.push('突破失語靜默：額外能量 +1');
+      }
+    }
   }
 
   // 3. Apply Job word-charging passives (all integer; PvP substitutes 3+ char / idiom / bible words for weakness triggers)
@@ -624,6 +1071,11 @@ export function submitHeroWord(
       ? '星圖增幅陣：長詞／成語／聖經額外能量 +1'
       : '星圖增幅陣：弱點詞額外能量 +1';
     passiveNote = passiveNote ? `${passiveNote}・星圖增幅 +1` : hasteLabel;
+  }
+
+  if (mechanicNotes.length > 0) {
+    const joined = mechanicNotes.join('・');
+    passiveNote = passiveNote ? `${passiveNote}｜${joined}` : joined;
   }
 
   // 4. Unlock +1 new Zhuyin symbol in this player's personal pool (no extra energy bonus when all 37 unlocked)
@@ -684,8 +1136,9 @@ export function submitHeroWord(
   const combatants = battle.combatants.map((c) => {
     // Update actor resources
     if (c.id === actor.id) {
-      const nextEnergy = Math.min(c.maxEnergy, c.energy + energyGain);
-      const healExtra = clericMiniHeal ? miniHealAmt : 0;
+      const astralBonusEnergy = astralBiblePartyBonus ? 1 : 0;
+      const nextEnergy = Math.min(c.maxEnergy, c.energy + energyGain + astralBonusEnergy);
+      const healExtra = (clericMiniHeal ? miniHealAmt : 0) + (astralBiblePartyBonus ? 36 : 0);
       const actualHeal = Math.max(0, Math.min(c.maxHp, c.hp + healExtra) - c.hp);
       wordHealingTotal += actualHeal;
       return {
@@ -698,17 +1151,25 @@ export function submitHeroWord(
       };
     }
 
-    // Cleric Bible mini-heal or Bard 2-word party energy surge for teammates
+    // Cleric Bible mini-heal, Bard 2-word party energy surge, or Stage 3 聖言試煉 party blessing
     if (c.alive && c.team === actor.team) {
       let nextHp = c.hp;
       let nextEnergy = c.energy;
       if (clericMiniHeal) {
-        nextHp = Math.min(c.maxHp, c.hp + miniHealAmt);
+        nextHp = Math.min(c.maxHp, nextHp + miniHealAmt);
         wordHealingTotal += Math.max(0, nextHp - c.hp);
         floatingAdds.push({ targetId: c.id, value: `+${miniHealAmt} 恩典`, tone: 'heal' });
       }
+      if (astralBiblePartyBonus) {
+        const before = nextHp;
+        nextHp = Math.min(c.maxHp, nextHp + 36);
+        wordHealingTotal += Math.max(0, nextHp - before);
+        nextEnergy = Math.min(c.maxEnergy, nextEnergy + 1);
+        wordSupportCount += 1;
+        floatingAdds.push({ targetId: c.id, value: '+36 HP · 聖言', tone: 'heal' });
+      }
       if (bardPartyCharge) {
-        nextEnergy = Math.min(c.maxEnergy, c.energy + 1);
+        nextEnergy = Math.min(c.maxEnergy, nextEnergy + 1);
         wordSupportCount += 1;
         floatingAdds.push({ targetId: c.id, value: '+1 能量', tone: 'energy' });
       }
@@ -719,20 +1180,32 @@ export function submitHeroWord(
     if (target && c.id === target.id) {
       const breakDmgMult = c.isBroken ? (battle.mode === 'pvp' ? 1.35 : 1.6) : 1.0;
       const critRoll =
-        isBibleAndIdiom ||
-        (c.isBroken && hitWeakness) ||
-        Math.random() < (hitWeakness ? 0.34 : 0.16);
+        !blockedByBibleTrial &&
+        (isBibleAndIdiom ||
+          (c.isBroken && hitWeakness) ||
+          Math.random() < (hitWeakness ? 0.34 : 0.16));
       const critDmgMult = critRoll ? 1.35 : 1.0;
-      const rawWordDmg =
-        actor.atk *
-        wordLenMult *
-        atkBuffMult *
-        weakDmgMult *
-        breakDmgMult *
-        critDmgMult *
-        pvpWordMult *
-        (0.95 + Math.random() * 0.1);
-      const dmgRes = applyDamageWithShield(c, rawWordDmg);
+      const rawWordDmg = blockedByBibleTrial
+        ? 0
+        : actor.atk *
+          wordLenMult *
+          atkBuffMult *
+          weakDmgMult *
+          breakDmgMult *
+          critDmgMult *
+          bossMechanicDmgMult *
+          pvpWordMult *
+          (0.95 + Math.random() * 0.1);
+      const dmgRes = blockedByBibleTrial
+        ? {
+            hpDamage: 0,
+            absorbed: 0,
+            blockedByInvincible: false,
+            nextShieldHp: c.buffs.shieldHp,
+            nextHp: c.hp,
+            nextAlive: c.alive,
+          }
+        : applyDamageWithShield(c, rawWordDmg);
       wordDamageDealt = dmgRes.hpDamage;
       blockedByInvincible = dmgRes.blockedByInvincible;
       wordIsCrit = critRoll && !dmgRes.blockedByInvincible && dmgRes.hpDamage > 0;
@@ -787,11 +1260,17 @@ export function submitHeroWord(
 
   floatingAdds.push({
     targetId: actor.id,
-    value: `+${energyGain} 能量${unlockedSymbol ? ` · +${unlockedSymbol}` : ''}`,
+    value: `+${energyGain + (astralBiblePartyBonus ? 1 : 0)} 能量${unlockedSymbol ? ` · +${unlockedSymbol}` : ''}`,
     tone: 'energy',
   });
   if (clericMiniHeal) {
     floatingAdds.push({ targetId: actor.id, value: `+${miniHealAmt} 恩典`, tone: 'heal' });
+  }
+  if (astralBiblePartyBonus) {
+    floatingAdds.push({ targetId: actor.id, value: '聖言反震 +36 HP!', tone: 'heal' });
+  }
+  if (consumedLavaSymbols.length > 0) {
+    floatingAdds.push({ targetId: actor.id, value: '熔岩增幅 +30%!', tone: 'crit' });
   }
 
   let finalCombatants = combatants;
@@ -812,7 +1291,8 @@ export function submitHeroWord(
   finalCombatants = finalCombatants.map((c) => {
     if (c.id !== actor.id) return c;
     const prev = c.stats ?? createEmptyBattleStats();
-    const isBestWord = !prev.bestWord || wordDamageDealt >= (prev.bestWordDamage ?? 0);
+    const isBestWord =
+      !prev.bestWord || (wordDamageDealt > 0 && wordDamageDealt >= (prev.bestWordDamage ?? 0));
     const gapMs = Math.max(0, elapsedMs - (prev.lastActionElapsedMs ?? 0));
     return {
       ...c,
@@ -842,8 +1322,17 @@ export function submitHeroWord(
       targetId: target.id,
       value: blockedByInvincible
         ? '聖城免疫!'
-        : `-${wordDamageDealt}${wordIsCrit ? ' 暴擊!' : hitWeakness ? ' 弱點!' : ''}`,
-      tone: blockedByInvincible ? 'buff' : wordIsCrit ? 'crit' : hitWeakness ? 'weak' : 'damage',
+        : blockedByBibleTrial
+          ? '0 · 聖言免疫'
+          : `-${wordDamageDealt}${wordIsCrit ? ' 暴擊!' : hitWeakness ? ' 弱點!' : ''}`,
+      tone:
+        blockedByInvincible || blockedByBibleTrial
+          ? 'buff'
+          : wordIsCrit
+            ? 'crit'
+            : hitWeakness
+              ? 'weak'
+              : 'damage',
     });
 
     if (hitWeakness || actualShieldsBroken > 0 || triggeredBreak) {
@@ -864,7 +1353,9 @@ export function submitHeroWord(
   }
 
   const catTag = isBibleAndIdiom ? '聖經×成語' : getCategoryLabel(word.category);
-  const logSummary = `${actor.name} 詠唱【${word.word}】(${catTag})：造成 ${wordDamageDealt} 傷害、能量 +${energyGain}${
+  const logSummary = `${actor.name} 詠唱【${word.word}】(${catTag})：${
+    blockedByBibleTrial ? '遭「聖言試煉」免疫（0 傷害）' : `造成 ${wordDamageDealt} 傷害`
+  }、能量 +${energyGain}${
     unlockedSymbol ? `、解鎖「${unlockedSymbol}」` : ''
   }${actualShieldsBroken > 0 ? `，擊碎 ${actualShieldsBroken} 層護盾` : ''}${
     triggeredBreak ? '，觸發 BREAK 破防！' : ''
@@ -902,6 +1393,7 @@ export function submitHeroWord(
 
   let nextBattle: BattleState = {
     ...battle,
+    bossMechanic: nextBossMechanic,
     combatants: finalCombatants,
     poolsByCombatantId: nextPoolsByCombatantId,
     hintWordByCombatantId: nextHintWordByCombatantId,
@@ -927,6 +1419,34 @@ export function submitHeroWord(
     ],
   };
 
+  if (triggeredBreak) {
+    nextBattle = applyBossBreakMechanicTrigger(nextBattle, actor.id, now);
+  }
+  if (nextBattle.lambPets && nextBattle.lambPets.length > 0) {
+    // Clear any active lamb hint targeting this actor now that they submitted a word
+    const hadHintForActor = nextBattle.lambPets.some(
+      (p) => p.activeHint?.targetCombatantId === actor.id,
+    );
+    if (hadHintForActor) {
+      nextBattle = {
+        ...nextBattle,
+        lambPets: nextBattle.lambPets.map((p) =>
+          p.activeHint?.targetCombatantId === actor.id
+            ? { ...p, activeHint: undefined }
+            : p,
+        ),
+      };
+    }
+    if (word.isBible || word.category === 'bible') {
+      nextBattle = triggerLambBibleChorus(
+        nextBattle,
+        actor.id,
+        target?.id ?? null,
+        wordDamageDealt,
+        now,
+      );
+    }
+  }
   nextBattle = checkBossPhaseTransition(nextBattle, now);
   nextBattle = evaluateBattleEnd(nextBattle);
 
@@ -948,6 +1468,7 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
   const now = Date.now();
   const actor = battle.combatants.find((c) => c.id === params.actorId);
   if (!actor || !actor.alive || !actor.jobId) return battle;
+  if (battle.reviveState?.activeRescuerToTarget?.[actor.id]) return battle;
 
   const job = JOBS[actor.jobId];
   const skill = job.skills.find((s) => s.id === params.skillId);
@@ -1522,6 +2043,9 @@ export function castHeroSkill(battle: BattleState, params: CastSkillParams): Bat
     totalDamageDealt: battle.totalDamageDealt + totalSkillDamage,
   };
 
+  if (triggeredBreak) {
+    nextBattle = applyBossBreakMechanicTrigger(nextBattle, actor.id, now);
+  }
   nextBattle = checkBossPhaseTransition(nextBattle, now);
   nextBattle = evaluateBattleEnd(nextBattle);
   return nextBattle;
@@ -1547,8 +2071,20 @@ export function redrawPersonalPool(battle: BattleState, combatantId: string): Ba
     },
   );
 
+  const nextBossMechanic =
+    battle.bossMechanic?.heatedTilesByCombatantId?.[combatantId]
+      ? {
+          ...battle.bossMechanic,
+          heatedTilesByCombatantId: {
+            ...battle.bossMechanic.heatedTilesByCombatantId,
+            [combatantId]: [],
+          },
+        }
+      : battle.bossMechanic;
+
   return {
     ...battle,
+    bossMechanic: nextBossMechanic,
     combatants: battle.combatants.map((c) =>
       c.id === combatantId ? { ...c, redrawCooldownMs: REDRAW_COOLDOWN_MS } : c,
     ),
@@ -1709,10 +2245,18 @@ function executeBossAtbAttack(battle: BattleState, boss: Combatant, now: number)
 export function toggleBattlePause(battle: BattleState, actorName: string): BattleState {
   if (battle.status !== 'ongoing' || battle.mode === 'pvp') return battle;
   const nextPaused = !battle.paused;
+  const nextReviveState =
+    nextPaused && battle.reviveState
+      ? {
+          progressMsByTargetId: battle.reviveState.progressMsByTargetId,
+          activeRescuerToTarget: {},
+        }
+      : battle.reviveState;
   return {
     ...battle,
     paused: nextPaused,
     pausedBy: nextPaused ? actorName : null,
+    reviveState: nextReviveState,
     logs: appendLog(
       battle.logs,
       getElapsedSec(battle),
@@ -1868,13 +2412,19 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
       };
     }
 
-    // Advance Boss ATB gauge (scaled by party size & Phase 2 enrage speed)
+    // Advance Boss ATB gauge (scaled by party size, Phase 2 enrage speed & Stage 2 Dragon Breath charge)
     if (c.isMonster) {
       const scaling = getBossPartyScaling(battle.partySize);
       const phaseMult = battle.bossPhase === 2 ? scaling.phase2AtbMultiplier : 1.0;
       const slowMult = nextBuffs.atkDownMs > 0 ? 0.85 : 1.0;
+      const breathSlowMult = (battle.bossMechanic?.breathChargeMs ?? 0) > 0 ? 0.45 : 1.0;
       const atbGain =
-        stageBoss.atbRatePerSec * scaling.atbSpeedMultiplier * phaseMult * slowMult * (deltaMs / 1000);
+        stageBoss.atbRatePerSec *
+        scaling.atbSpeedMultiplier *
+        phaseMult *
+        slowMult *
+        breathSlowMult *
+        (deltaMs / 1000);
       const nextAtb = Math.min(100, c.atb + atbGain);
       const updated: Combatant = {
         ...c,
@@ -1938,8 +2488,23 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
     nextBattle = evaluateBattleEnd(nextBattle);
   }
 
+  if (nextBattle.status === 'ongoing') {
+    nextBattle = advanceBossMechanicsTick(nextBattle, deltaMs, now);
+  }
+
   if (bossToAttack && nextBattle.status === 'ongoing') {
-    nextBattle = executeBossAtbAttack(nextBattle, bossToAttack, now);
+    const latestBoss = nextBattle.combatants.find((c) => c.id === bossToAttack?.id && c.alive && !c.isBroken);
+    if (latestBoss && latestBoss.atb >= 100) {
+      nextBattle = executeBossAtbAttack(nextBattle, latestBoss, now);
+    }
+  }
+
+  if (nextBattle.status === 'ongoing') {
+    nextBattle = advanceLambPetsTick(nextBattle, deltaMs, now);
+  }
+
+  if (nextBattle.status === 'ongoing') {
+    nextBattle = advanceReviveTick(nextBattle, deltaMs, now);
   }
 
   // Handle 3:00 time expiration
@@ -1984,21 +2549,1366 @@ export function advanceBattleTick(battle: BattleState, deltaMs: number): BattleS
 }
 
 /**
+ * Advances stage-specific Boss signature mechanics on every real-time tick.
+ */
+function advanceBossMechanicsTick(battle: BattleState, deltaMs: number, now: number): BattleState {
+  if (battle.mode === 'pvp' || battle.status !== 'ongoing') return battle;
+  const bossIdx = battle.combatants.findIndex((c) => c.isMonster && c.alive);
+  if (bossIdx < 0) return battle;
+  const boss = battle.combatants[bossIdx];
+  const elapsedSec = getElapsedSec(battle);
+
+  const prevMech: BossMechanicState = battle.bossMechanic
+    ? { ...battle.bossMechanic }
+    : createInitialBossMechanic(battle.mode, battle.stageId) ?? {};
+
+  let mech: BossMechanicState = { ...prevMech };
+  let combatants = battle.combatants;
+  let poolsByCombatantId = battle.poolsByCombatantId;
+  let hintWordByCombatantId = battle.hintWordByCombatantId;
+  let logs = battle.logs;
+  let lastAnimation = battle.lastAnimation;
+  const floatingAdds: Omit<FloatingEvent, 'id' | 'timestamp'>[] = [];
+  let hpChanged = false;
+
+  // ==================== STAGE 1: 苔蘚古樹王 — Phase 2 古木再生 ====================
+  if (battle.stageId === 'ancient_forest' && battle.bossPhase === 2) {
+    if (!boss.isBroken) {
+      if ((mech.regenChannelMs ?? 0) > 0) {
+        const nextChannel = Math.max(0, (mech.regenChannelMs ?? 0) - deltaMs);
+        let nextAccum = (mech.regenTickAccumMs ?? 0) + deltaMs;
+        let healedTotal = 0;
+
+        while (nextAccum >= STAGE1_REGEN_TICK_MS) {
+          nextAccum -= STAGE1_REGEN_TICK_MS;
+          const healStep = Math.max(12, Math.round(boss.maxHp * 0.011));
+          healedTotal += healStep;
+        }
+
+        if (healedTotal > 0 && boss.hp < boss.maxHp) {
+          const nextHp = Math.min(boss.maxHp, boss.hp + healedTotal);
+          const actualHeal = nextHp - boss.hp;
+          if (actualHeal > 0) {
+            combatants = combatants.map((c, idx) => (idx === bossIdx ? { ...c, hp: nextHp } : c));
+            floatingAdds.push({ targetId: boss.id, value: `古木再生 +${actualHeal}`, tone: 'heal' });
+          }
+        }
+
+        mech.regenChannelMs = nextChannel;
+        mech.regenTickAccumMs = nextChannel > 0 ? nextAccum : 0;
+        if (nextChannel === 0) {
+          mech.regenCooldownMs = STAGE1_REGEN_COOLDOWN_MS;
+          logs = appendLog(logs, elapsedSec, `${boss.name} 完成了【古木再生】詠唱。`, 'emerald');
+        }
+      } else {
+        const nextCd = Math.max(0, (mech.regenCooldownMs ?? STAGE1_REGEN_COOLDOWN_MS) - deltaMs);
+        if (nextCd === 0) {
+          mech.regenChannelMs = STAGE1_REGEN_CHANNEL_MS;
+          mech.regenChannelMaxMs = STAGE1_REGEN_CHANNEL_MS;
+          mech.regenTickAccumMs = 0;
+          mech.regenCooldownMs = 0;
+          floatingAdds.push({ targetId: boss.id, value: '古木再生詠唱!', tone: 'heal' });
+          logs = appendLog(
+            logs,
+            elapsedSec,
+            `${boss.name} 開始詠唱【古木再生】持續回血！擊破護盾（BREAK）即可立刻中斷！`,
+            'emerald',
+          );
+        } else {
+          mech.regenCooldownMs = nextCd;
+        }
+      }
+    }
+  }
+
+  // ==================== STAGE 2: 熾焰石像龍 — 焚城龍息蓄力 + 過熱熔岩注音 ====================
+  if (battle.stageId === 'ember_ruins') {
+    const livingHeroes = combatants.filter((c) => c.alive && c.team === 'party');
+
+    // A. Dragon Breath Charge & Unleash
+    if (!boss.isBroken) {
+      if ((mech.breathChargeMs ?? 0) > 0) {
+        const nextCharge = Math.max(0, (mech.breathChargeMs ?? 0) - deltaMs);
+        if (nextCharge === 0) {
+          // Unleash 焚城龍息・極!
+          const powerMult = battle.bossPhase === 2 ? 1.2 : 1.02;
+          const atkDebuff = boss.buffs.atkDownMs > 0 ? 0.72 : 1.0;
+          let totalBreathDmg = 0;
+
+          combatants = combatants.map((c) => {
+            if (c.id === boss.id) {
+              return { ...c, atb: 0 };
+            }
+            if (!c.alive || c.team !== 'party') return c;
+            const rawDmg = boss.atk * powerMult * atkDebuff * (0.94 + Math.random() * 0.12);
+            const res = applyDamageWithShield(c, rawDmg);
+            totalBreathDmg += res.hpDamage;
+            hpChanged = true;
+            floatingAdds.push({
+              targetId: c.id,
+              value: res.blockedByInvincible
+                ? '聖城免疫!'
+                : res.hpDamage > 0
+                  ? `龍息 -${res.hpDamage}`
+                  : '格擋!',
+              tone: res.hpDamage > 0 ? 'burn' : 'buff',
+            });
+            const nextBurnMs =
+              !res.blockedByInvincible && res.nextAlive
+                ? Math.max(c.buffs.burnMs ?? 0, 7_500)
+                : c.buffs.burnMs ?? 0;
+            const nextBurnDmg =
+              !res.blockedByInvincible && res.nextAlive
+                ? Math.max(c.buffs.burnDmgPerTick ?? 0, Math.max(10, Math.round(boss.atk * 0.26)))
+                : c.buffs.burnDmgPerTick ?? 0;
+            const prevStats = c.stats ?? createEmptyBattleStats();
+            return {
+              ...c,
+              hp: res.nextHp,
+              alive: res.nextAlive,
+              stats: { ...prevStats, damageTaken: (prevStats.damageTaken ?? 0) + res.hpDamage },
+              buffs: {
+                ...c.buffs,
+                shieldHp: res.nextShieldHp,
+                burnMs: nextBurnMs,
+                burnDmgPerTick: nextBurnDmg,
+              },
+            };
+          });
+
+          lastAnimation = {
+            id: nextId('anim'),
+            actorId: boss.id,
+            actorName: boss.name,
+            targetIds: livingHeroes.map((h) => h.id),
+            skillId: 'boss_ember_drake_all',
+            skillName: '焚城龍息・極（全體）',
+            isAoe: true,
+            isUltimate: true,
+            triggeredBreak: false,
+            hitWeakness: false,
+            timestamp: now,
+          };
+
+          mech.breathChargeMs = 0;
+          mech.breathCooldownMs =
+            battle.bossPhase === 2 ? STAGE2_BREATH_COOLDOWN_P2_MS : STAGE2_BREATH_COOLDOWN_P1_MS;
+          logs = appendLog(
+            logs,
+            elapsedSec,
+            `${boss.name} 蓄力完成，噴吐【焚城龍息・極】對全隊造成共 ${totalBreathDmg} 點烈焰傷害與灼燒！`,
+            'crimson',
+          );
+        } else {
+          mech.breathChargeMs = nextCharge;
+        }
+      } else {
+        const nextCd = Math.max(0, (mech.breathCooldownMs ?? 18_000) - deltaMs);
+        if (nextCd === 0) {
+          const chargeDur =
+            battle.bossPhase === 2 ? STAGE2_BREATH_CHARGE_P2_MS : STAGE2_BREATH_CHARGE_P1_MS;
+          mech.breathChargeMs = chargeDur;
+          mech.breathChargeMaxMs = chargeDur;
+          mech.breathCooldownMs = 0;
+          floatingAdds.push({ targetId: boss.id, value: '焚城龍息蓄力!', tone: 'burn' });
+          logs = appendLog(
+            logs,
+            elapsedSec,
+            `${boss.name} 開始【焚城龍息蓄力】（${Math.round(chargeDur / 1000)} 秒）！在倒數結束前擊破護盾可斷招並觸發反噬！`,
+            'crimson',
+          );
+        } else {
+          mech.breathCooldownMs = nextCd;
+        }
+      }
+    }
+
+    // B. Overheated Lava Zhuyin Tiles (tick countdowns + explode expired + ignite new tiles)
+    const prevHeatedMap = mech.heatedTilesByCombatantId ?? {};
+    const nextHeatedMap: Record<string, HeatedTileEntry[]> = {};
+    const explodeDmgByHeroId: Record<string, number> = {};
+
+    for (const hero of livingHeroes) {
+      const heroPoolSet = new Set(
+        (poolsByCombatantId[hero.id] ?? [])
+          .filter((t) => t.kind !== 'wildcard')
+          .map((t) => t.symbol),
+      );
+      const list = prevHeatedMap[hero.id] ?? [];
+      const kept: HeatedTileEntry[] = [];
+      for (const entry of list) {
+        if (!heroPoolSet.has(entry.symbol)) continue;
+        const rem = entry.remainingMs - deltaMs;
+        if (rem <= 0) {
+          explodeDmgByHeroId[hero.id] =
+            (explodeDmgByHeroId[hero.id] ?? 0) + Math.max(8, Math.round(hero.maxHp * 0.038));
+        } else {
+          kept.push({ ...entry, remainingMs: rem });
+        }
+      }
+      nextHeatedMap[hero.id] = kept;
+    }
+
+    if (Object.keys(explodeDmgByHeroId).length > 0) {
+      combatants = combatants.map((c) => {
+        const popDmg = explodeDmgByHeroId[c.id];
+        if (!popDmg || !c.alive) return c;
+        const res = applyDamageWithShield(c, popDmg);
+        hpChanged = true;
+        floatingAdds.push({
+          targetId: c.id,
+          value: res.blockedByInvincible ? '聖城免疫' : `熔岩爆裂 -${res.hpDamage}`,
+          tone: res.blockedByInvincible ? 'buff' : 'burn',
+        });
+        const prevStats = c.stats ?? createEmptyBattleStats();
+        return {
+          ...c,
+          hp: res.nextHp,
+          alive: res.nextAlive,
+          stats: { ...prevStats, damageTaken: (prevStats.damageTaken ?? 0) + res.hpDamage },
+          buffs: { ...c.buffs, shieldHp: res.nextShieldHp },
+        };
+      });
+      logs = appendLog(
+        logs,
+        elapsedSec,
+        '未及時消化的【過熱熔岩注音】爆裂了，對旅人造成微量灼傷！',
+        'crimson',
+      );
+    }
+
+    // Ignite new lava tile periodically while Boss is active
+    if (!boss.isBroken) {
+      const nextLavaCd = Math.max(0, (mech.lavaCooldownMs ?? STAGE2_LAVA_COOLDOWN_P1_MS) - deltaMs);
+      if (nextLavaCd === 0) {
+        const maxActive = battle.bossPhase === 2 ? 2 : 1;
+        let ignitedAny = false;
+        for (const hero of livingHeroes) {
+          const curList = nextHeatedMap[hero.id] ?? [];
+          if (curList.length >= maxActive) continue;
+          const alreadySet = new Set(curList.map((e) => e.symbol));
+          const candidates = (poolsByCombatantId[hero.id] ?? []).filter(
+            (t) => t.kind !== 'wildcard' && !alreadySet.has(t.symbol),
+          );
+          if (candidates.length === 0) continue;
+          const picked = candidates[Math.floor(Math.random() * candidates.length)];
+          nextHeatedMap[hero.id] = [
+            ...curList,
+            {
+              symbol: picked.symbol,
+              remainingMs: STAGE2_LAVA_TILE_DURATION_MS,
+              maxMs: STAGE2_LAVA_TILE_DURATION_MS,
+            },
+          ];
+          ignitedAny = true;
+        }
+        mech.lavaCooldownMs =
+          battle.bossPhase === 2 ? STAGE2_LAVA_COOLDOWN_P2_MS : STAGE2_LAVA_COOLDOWN_P1_MS;
+        if (ignitedAny) {
+          floatingAdds.push({ targetId: boss.id, value: '點燃熔岩注音!', tone: 'burn' });
+        }
+      } else {
+        mech.lavaCooldownMs = nextLavaCd;
+      }
+    }
+
+    mech.heatedTilesByCombatantId = nextHeatedMap;
+  }
+
+  // ==================== STAGE 3: 星界律法巨像 — P1 星界律法 / P2 每 20 秒吸收注音 ====================
+  if (battle.stageId === 'astral_sanctum') {
+    if (battle.bossPhase === 1) {
+      const nextDecreeMs = Math.max(0, (mech.decreeRemainingMs ?? STAGE3_DECREE_DURATION_MS) - deltaMs);
+      if (nextDecreeMs === 0 || !mech.activeDecree) {
+        const { decree, silencedSymbol } = pickNextAstralDecree(
+          mech.activeDecree,
+          mech.silencedSymbol,
+          battle.dictSettings,
+          poolsByCombatantId,
+          combatants,
+        );
+        mech.activeDecree = decree;
+        mech.silencedSymbol = silencedSymbol;
+        mech.decreeRemainingMs = STAGE3_DECREE_DURATION_MS;
+        mech.decreeMaxMs = STAGE3_DECREE_DURATION_MS;
+        const label = getAstralDecreeLabel(decree, silencedSymbol);
+        floatingAdds.push({ targetId: boss.id, value: `律法：${label.split('（')[0]}`, tone: 'buff' });
+        logs = appendLog(logs, elapsedSec, `${boss.name} 頒布星界律法【${label}】！`, 'sky');
+      } else {
+        mech.decreeRemainingMs = nextDecreeMs;
+      }
+    } else {
+      // Phase 2: Every 20s (paused while Boss is BROKEN), absorb 1 Zhuyin symbol from each living hero!
+      if (mech.lastAbsorbedEvent && now - mech.lastAbsorbedEvent.timestamp > 5_000) {
+        mech.lastAbsorbedEvent = null;
+      }
+      if (!boss.isBroken) {
+        const nextAbsorbCd = Math.max(
+          0,
+          (mech.absorbCooldownMs ?? STAGE3_ABSORB_INTERVAL_MS) - deltaMs,
+        );
+        if (nextAbsorbCd === 0) {
+          mech.absorbCooldownMs = STAGE3_ABSORB_INTERVAL_MS;
+          mech.absorbIntervalMs = STAGE3_ABSORB_INTERVAL_MS;
+
+          const livingHeroes = combatants.filter((c) => c.alive && c.team === 'party');
+          const absorbedMap: Record<string, string> = {};
+          const nextPools = { ...poolsByCombatantId };
+          const nextHints = { ...hintWordByCombatantId };
+          const nextCounts = { ...(mech.absorbedCountByCombatantId ?? {}) };
+          const summaries: string[] = [];
+
+          for (const hero of livingHeroes) {
+            const heroPool = nextPools[hero.id] ?? [];
+            const victimTile = pickAbsorbableTileFromPool(heroPool);
+            if (!victimTile) continue;
+
+            const updatedPool = heroPool.filter((t) => t.id !== victimTile.id);
+            nextPools[hero.id] = updatedPool;
+            absorbedMap[hero.id] = victimTile.symbol;
+            nextCounts[hero.id] = (nextCounts[hero.id] ?? 0) + 1;
+            summaries.push(`${hero.name}「${victimTile.symbol}」`);
+
+            const refreshedHints = findCuratedFormableWords(
+              updatedPool,
+              battle.dictSettings,
+              battle.usedWords,
+              0,
+            );
+            nextHints[hero.id] = refreshedHints[0]?.word ?? '';
+
+            floatingAdds.push({
+              targetId: hero.id,
+              value: `注音「${victimTile.symbol}」被吸收!`,
+              tone: 'debuff',
+            });
+          }
+
+          if (Object.keys(absorbedMap).length > 0) {
+            poolsByCombatantId = nextPools;
+            hintWordByCombatantId = nextHints;
+            mech.absorbedCountByCombatantId = nextCounts;
+            const summaryText = `${boss.name} 發動【星界吞噬】，吸收了 ${summaries.join('、')} 的注音！`;
+            mech.lastAbsorbedEvent = {
+              symbolsByCombatantId: absorbedMap,
+              summaryText,
+              timestamp: now,
+            };
+            floatingAdds.push({ targetId: boss.id, value: '星界吞噬!', tone: 'debuff' });
+            logs = appendLog(logs, elapsedSec, summaryText, 'crimson');
+          }
+        } else {
+          mech.absorbCooldownMs = nextAbsorbCd;
+        }
+      }
+    }
+  }
+
+  let updated: BattleState = {
+    ...battle,
+    bossMechanic: mech,
+    combatants,
+    poolsByCombatantId,
+    hintWordByCombatantId,
+    logs,
+    lastAnimation,
+    recentFloatingEvents:
+      floatingAdds.length > 0
+        ? pushFloatingEvents(battle.recentFloatingEvents, floatingAdds, now)
+        : battle.recentFloatingEvents,
+  };
+
+  if (hpChanged) {
+    updated = evaluateBattleEnd(updated);
+  }
+  return updated;
+}
+
+/**
+ * Returns true if the given combatant is currently channeling a hold-to-revive on a fallen teammate.
+ */
+export function isRevivingTeammate(battle: BattleState, combatantId: string): boolean {
+  return Boolean(battle.reviveState?.activeRescuerToTarget?.[combatantId]);
+}
+
+/**
+ * Starts or stops holding a fallen teammate to revive them.
+ * Idempotent: returns the exact same battle reference if state does not change.
+ */
+export function setReviveTarget(
+  battle: BattleState,
+  actorId: string,
+  targetId: string | null,
+): BattleState {
+  if (battle.status !== 'ongoing' || battle.paused) return battle;
+  const actor = battle.combatants.find((c) => c.id === actorId);
+  if (!actor) return battle;
+
+  const prevState = battle.reviveState ?? {
+    progressMsByTargetId: {},
+    activeRescuerToTarget: {},
+  };
+  const currentTarget = prevState.activeRescuerToTarget[actorId] ?? null;
+
+  if (targetId === null) {
+    if (currentTarget === null) return battle;
+    const nextRescuers = { ...prevState.activeRescuerToTarget };
+    delete nextRescuers[actorId];
+    return {
+      ...battle,
+      reviveState: {
+        progressMsByTargetId: prevState.progressMsByTargetId,
+        activeRescuerToTarget: nextRescuers,
+      },
+    };
+  }
+
+  const target = battle.combatants.find((c) => c.id === targetId);
+  const canRevive =
+    actor.alive &&
+    !actor.isMonster &&
+    Boolean(target) &&
+    !target!.alive &&
+    !target!.isMonster &&
+    target!.team === actor.team &&
+    target!.id !== actor.id;
+
+  if (!canRevive) {
+    if (currentTarget === null) return battle;
+    const nextRescuers = { ...prevState.activeRescuerToTarget };
+    delete nextRescuers[actorId];
+    return {
+      ...battle,
+      reviveState: {
+        progressMsByTargetId: prevState.progressMsByTargetId,
+        activeRescuerToTarget: nextRescuers,
+      },
+    };
+  }
+
+  if (currentTarget === targetId) return battle;
+
+  return {
+    ...battle,
+    reviveState: {
+      progressMsByTargetId: prevState.progressMsByTargetId,
+      activeRescuerToTarget: {
+        ...prevState.activeRescuerToTarget,
+        [actorId]: targetId,
+      },
+    },
+  };
+}
+
+/**
+ * Advances active teammate revivals (8s base, linear speedup with multiple helpers)
+ * and applies gentle decay (35% rate) when no teammate is holding a fallen ally.
+ */
+function advanceReviveTick(battle: BattleState, deltaMs: number, now: number): BattleState {
+  if (battle.status !== 'ongoing' || battle.paused || deltaMs <= 0) return battle;
+  const prevState = battle.reviveState;
+  const activeReviveLambs = (battle.lambPets ?? []).filter(
+    (p) => p.skillId === 'revive_helper' && p.actionState === 'reviving' && Boolean(p.targetCombatantId),
+  );
+
+  const prevRescuerEntries = Object.entries(prevState?.activeRescuerToTarget ?? {});
+  const prevProgressEntries = Object.entries(prevState?.progressMsByTargetId ?? {});
+  if (
+    prevRescuerEntries.length === 0 &&
+    prevProgressEntries.length === 0 &&
+    activeReviveLambs.length === 0
+  ) {
+    return battle;
+  }
+
+  const combatantsById = new Map(battle.combatants.map((c) => [c.id, c]));
+  const nextRescuers: Record<string, string> = {};
+  const helpersByTarget: Record<string, string[]> = {};
+  const lambHelpersByTarget: Record<string, BattleLambPetState[]> = {};
+  let changed = false;
+
+  for (const [rescuerId, targetId] of prevRescuerEntries) {
+    const rescuer = combatantsById.get(rescuerId);
+    const target = combatantsById.get(targetId);
+    if (
+      rescuer &&
+      rescuer.alive &&
+      !rescuer.isMonster &&
+      target &&
+      !target.alive &&
+      !target.isMonster &&
+      target.team === rescuer.team &&
+      rescuer.id !== target.id
+    ) {
+      nextRescuers[rescuerId] = targetId;
+      if (!helpersByTarget[targetId]) helpersByTarget[targetId] = [];
+      helpersByTarget[targetId].push(rescuerId);
+    } else {
+      changed = true;
+    }
+  }
+
+  for (const lamb of activeReviveLambs) {
+    const targetId = lamb.targetCombatantId;
+    if (!targetId) continue;
+    const target = combatantsById.get(targetId);
+    if (target && !target.alive && !target.isMonster && target.team === lamb.team) {
+      if (!lambHelpersByTarget[targetId]) lambHelpersByTarget[targetId] = [];
+      lambHelpersByTarget[targetId].push(lamb);
+    }
+  }
+
+  const nextProgress: Record<string, number> = {};
+  for (const [targetId, ms] of prevProgressEntries) {
+    const target = combatantsById.get(targetId);
+    if (target && !target.alive && !target.isMonster && ms > 0) {
+      nextProgress[targetId] = ms;
+    } else {
+      changed = true;
+    }
+  }
+
+  const candidateTargetIds = new Set<string>([
+    ...Object.keys(helpersByTarget),
+    ...Object.keys(lambHelpersByTarget),
+    ...Object.keys(nextProgress),
+  ]);
+
+  if (candidateTargetIds.size === 0) {
+    if (!changed) return battle;
+    return {
+      ...battle,
+      reviveState: {
+        progressMsByTargetId: {},
+        activeRescuerToTarget: {},
+      },
+    };
+  }
+
+  let combatants = battle.combatants;
+  let lambPets = battle.lambPets;
+  let logs = battle.logs;
+  let lastAnimation = battle.lastAnimation;
+  const floatingAdds: Omit<FloatingEvent, 'id' | 'timestamp'>[] = [];
+  const elapsedSec = getElapsedSec(battle);
+
+  for (const targetId of candidateTargetIds) {
+    const target = combatantsById.get(targetId);
+    if (!target || target.alive || target.isMonster) continue;
+
+    const helpers = helpersByTarget[targetId] ?? [];
+    const lambHelpers = lambHelpersByTarget[targetId] ?? [];
+    const effectiveSpeed = helpers.length + lambHelpers.length * REVIVE_LAMB_SPEED_MULTIPLIER;
+    const prevMs = nextProgress[targetId] ?? 0;
+
+    if (effectiveSpeed > 0) {
+      const updatedMs = prevMs + deltaMs * effectiveSpeed;
+      changed = true;
+
+      if (updatedMs >= REVIVE_BASE_DURATION_MS) {
+        const hpRatio = battle.mode === 'pvp' ? REVIVE_HP_RATIO_PVP : REVIVE_HP_RATIO_COOP;
+        const reviveHp = Math.max(1, Math.round(target.maxHp * hpRatio));
+        const helperSet = new Set(helpers);
+
+        combatants = combatants.map((c) => {
+          if (c.id === targetId) {
+            return {
+              ...c,
+              alive: true,
+              hp: reviveHp,
+              buffs: {
+                ...c.buffs,
+                invincibleMs: Math.max(c.buffs.invincibleMs ?? 0, REVIVE_POST_INVINCIBLE_MS),
+                atkDownMs: 0,
+                vulnMs: 0,
+                poisonMs: 0,
+                poisonTickAccumMs: 0,
+                poisonDmgPerTick: 0,
+                burnMs: 0,
+                burnTickAccumMs: 0,
+                burnDmgPerTick: 0,
+              },
+            };
+          }
+          if (helperSet.has(c.id)) {
+            return {
+              ...c,
+              stats: {
+                ...c.stats,
+                partySupportCount: c.stats.partySupportCount + 1,
+              },
+            };
+          }
+          return c;
+        });
+
+        if (lambHelpers.length > 0 && lambPets) {
+          const lambIds = new Set(lambHelpers.map((l) => l.id));
+          lambPets = lambPets.map((l) =>
+            lambIds.has(l.id)
+              ? {
+                  ...l,
+                  actionState: 'cheering',
+                  targetCombatantId: targetId,
+                  actionTimerMs: 2_200,
+                  speechText: '咩～太好了醒過來了！',
+                  speechExpiresAt: now + 2_500,
+                }
+              : l,
+          );
+        }
+
+        delete nextProgress[targetId];
+        for (const helperId of helpers) {
+          delete nextRescuers[helperId];
+        }
+
+        const helperNameParts = [
+          ...helpers.map((id) => combatantsById.get(id)?.name ?? '隊友'),
+          ...lambHelpers.map((l) => `小羊${l.name}`),
+        ];
+        const helperNames = helperNameParts.join('、');
+        const primaryHelper = helpers[0] ? combatantsById.get(helpers[0]) : undefined;
+
+        floatingAdds.push({
+          targetId: target.id,
+          value: `聖光復活 +${reviveHp}!`,
+          tone: 'heal',
+        });
+        floatingAdds.push({
+          targetId: target.id,
+          value: '3秒無敵護盾',
+          tone: 'buff',
+        });
+
+        logs = appendLog(
+          logs,
+          elapsedSec,
+          `${helperNames} 協力喚醒了 ${target.name}（回復 ${reviveHp} HP，獲得 3 秒無敵護盾）！`,
+          'gold',
+        );
+
+        lastAnimation = {
+          id: `anim_revive_${now}_${target.id}`,
+          actorId: primaryHelper?.id ?? target.id,
+          actorName: helperNames,
+          targetIds: [target.id],
+          skillName: '聖光復活',
+          triggeredBreak: false,
+          hitWeakness: false,
+          timestamp: now,
+        };
+      } else {
+        nextProgress[targetId] = Math.round(updatedMs);
+      }
+    } else if (prevMs > 0) {
+      changed = true;
+      const decayedMs = prevMs - deltaMs * REVIVE_DECAY_RATE;
+      if (decayedMs <= 0) {
+        delete nextProgress[targetId];
+      } else {
+        nextProgress[targetId] = Math.round(decayedMs);
+      }
+    }
+  }
+
+  if (!changed) return battle;
+
+  return {
+    ...battle,
+    combatants,
+    ...(lambPets ? { lambPets } : {}),
+    logs,
+    lastAnimation,
+    reviveState: {
+      progressMsByTargetId: nextProgress,
+      activeRescuerToTarget: nextRescuers,
+    },
+    recentFloatingEvents:
+      floatingAdds.length > 0
+        ? pushFloatingEvents(battle.recentFloatingEvents, floatingAdds, now)
+        : battle.recentFloatingEvents,
+  };
+}
+
+/**
+ * Triggers holy chorus bonus when a hero submits a Bible word while any lamb equips `bible_chorus`.
+ */
+function triggerLambBibleChorus(
+  battle: BattleState,
+  actorId: string,
+  targetId: string | null,
+  baseWordDamage: number,
+  now: number,
+): BattleState {
+  if (!battle.lambPets || battle.lambPets.length === 0) return battle;
+  const actor = battle.combatants.find((c) => c.id === actorId && c.alive);
+  if (!actor) return battle;
+
+  const chorusLambs = battle.lambPets.filter(
+    (p) => p.team === actor.team && p.skillId === 'bible_chorus',
+  );
+  if (chorusLambs.length === 0) return battle;
+
+  const target = targetId
+    ? battle.combatants.find((c) => c.id === targetId && c.alive)
+    : battle.combatants.find((c) => c.isMonster && c.alive);
+
+  const bonusPerLamb = Math.max(28, Math.round(Math.max(60, baseWordDamage) * 0.18));
+  const totalBonusDmg = target && target.buffs.invincibleMs <= 0 ? bonusPerLamb * chorusLambs.length : 0;
+  const energyBonus = chorusLambs.length;
+
+  let combatants = battle.combatants.map((c) => {
+    if (c.id === actor.id) {
+      return {
+        ...c,
+        energy: Math.min(c.maxEnergy, c.energy + energyBonus),
+      };
+    }
+    if (target && c.id === target.id && totalBonusDmg > 0) {
+      const nextHp = Math.max(0, c.hp - totalBonusDmg);
+      return {
+        ...c,
+        hp: nextHp,
+        alive: nextHp > 0,
+      };
+    }
+    return c;
+  });
+
+  const chorusIds = new Set(chorusLambs.map((l) => l.id));
+  const nextLambPets = battle.lambPets.map((l) =>
+    chorusIds.has(l.id)
+      ? {
+          ...l,
+          actionState: 'cheering' as const,
+          targetCombatantId: actor.id,
+          actionTimerMs: 2_600,
+          speechText: '咩～♪ 聖言合唱！',
+          speechExpiresAt: now + 2_800,
+        }
+      : l,
+  );
+
+  const floatingAdds: Omit<FloatingEvent, 'id' | 'timestamp'>[] = [
+    { targetId: actor.id, value: `咩咩合唱 +${energyBonus}能`, tone: 'energy' },
+  ];
+  if (target && totalBonusDmg > 0) {
+    floatingAdds.push({ targetId: target.id, value: `小羊聖光 -${totalBonusDmg}`, tone: 'weak' });
+  }
+
+  const lambNames = chorusLambs.map((l) => l.name).join('、');
+  const logs = appendLog(
+    battle.logs,
+    getElapsedSec(battle),
+    `小羊【${lambNames}】隨著聖經詞歡呼合唱，追加 ${totalBonusDmg} 點聖光傷害並為 ${actor.name} 回復 +${energyBonus} 能量！`,
+    'gold',
+  );
+
+  return {
+    ...battle,
+    combatants,
+    lambPets: nextLambPets,
+    totalDamageDealt: battle.totalDamageDealt + totalBonusDmg,
+    logs,
+    recentFloatingEvents: pushFloatingEvents(battle.recentFloatingEvents, floatingAdds, now),
+  };
+}
+
+/**
+ * Interactive pet-patting action: when a lamb displays its heart bubble, clicking/tapping it grants +1 energy!
+ */
+export function patLambPet(battle: BattleState, actorId: string, petId: string): BattleState {
+  if (battle.status !== 'ongoing' || battle.paused) return battle;
+  if (!battle.lambPets || battle.lambPets.length === 0) return battle;
+  const now = Date.now();
+  const actor = battle.combatants.find((c) => c.id === actorId && c.alive && !c.isMonster);
+  if (!actor) return battle;
+  const pet = battle.lambPets.find((p) => p.id === petId && p.team === actor.team);
+  if (!pet) return battle;
+  if ((pet.patReadyAt ?? 0) > now) return battle;
+
+  const canGainEnergy = actor.energy < actor.maxEnergy;
+  const combatants = battle.combatants.map((c) => {
+    if (c.id !== actor.id) return c;
+    if (canGainEnergy) {
+      return { ...c, energy: Math.min(c.maxEnergy, c.energy + 1) };
+    }
+    return {
+      ...c,
+      buffs: {
+        ...c.buffs,
+        shieldHp: c.buffs.shieldHp + 16,
+      },
+    };
+  });
+
+  const nextLambPets: BattleLambPetState[] = battle.lambPets.map((p) =>
+    p.id === pet.id
+      ? {
+          ...p,
+          patReadyAt: now + LAMB_PAT_COOLDOWN_MS,
+          actionState: p.actionState === 'reviving' ? ('reviving' as const) : ('cheering' as const),
+          targetCombatantId: p.actionState === 'reviving' ? p.targetCombatantId : actor.id,
+          actionTimerMs: p.actionState === 'reviving' ? p.actionTimerMs : 1_800,
+          speechText: '咩～♥ 好開心！',
+          speechExpiresAt: now + 2_200,
+        }
+      : p,
+  );
+
+  return {
+    ...battle,
+    combatants,
+    lambPets: nextLambPets,
+    recentFloatingEvents: pushFloatingEvents(
+      battle.recentFloatingEvents,
+      [
+        {
+          targetId: actor.id,
+          value: canGainEnergy ? `摸摸${pet.name} +1能!` : `摸摸${pet.name} +16盾!`,
+          tone: canGainEnergy ? 'energy' : 'buff',
+        },
+      ],
+      now,
+    ),
+  };
+}
+
+/**
+ * Real-time tick simulation for rescued Lamb companions on the battlefield.
+ */
+function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number): BattleState {
+  if (battle.status !== 'ongoing' || battle.paused || deltaMs <= 0) return battle;
+  if (!battle.lambPets || battle.lambPets.length === 0) return battle;
+
+  let combatants = battle.combatants;
+  let poolsByCombatantId = battle.poolsByCombatantId;
+  let hintWordByCombatantId = battle.hintWordByCombatantId;
+  let lastUnlockedByCombatantId = battle.lastUnlockedByCombatantId;
+  let bossMechanic = battle.bossMechanic;
+  let logs = battle.logs;
+  let totalBreaks = battle.totalBreaks;
+  let totalDamageDealt = battle.totalDamageDealt;
+  const floatingAdds: Omit<FloatingEvent, 'id' | 'timestamp'>[] = [];
+  let bossDamaged = false;
+  let triggeredBreakActorId: string | null = null;
+  let changed = false;
+
+  const elapsedSec = getElapsedSec(battle);
+  const usedHintWords = new Set<string>();
+
+  const nextLambPets: BattleLambPetState[] = battle.lambPets.map((pet) => {
+    let nextPet: BattleLambPetState = pet;
+
+    // 1. Expire old hint / speech / transient action animation
+    if (nextPet.activeHint && now >= nextPet.activeHint.expiresAt) {
+      nextPet = { ...nextPet, activeHint: undefined };
+      changed = true;
+    }
+    if (nextPet.speechText && nextPet.speechExpiresAt && now >= nextPet.speechExpiresAt) {
+      nextPet = { ...nextPet, speechText: undefined, speechExpiresAt: undefined };
+      changed = true;
+    }
+    if (nextPet.actionState !== 'idle' && nextPet.actionState !== 'reviving') {
+      const rem = Math.max(0, nextPet.actionTimerMs - deltaMs);
+      if (rem !== nextPet.actionTimerMs) changed = true;
+      if (rem === 0) {
+        nextPet = { ...nextPet, actionState: 'idle', targetCombatantId: null, actionTimerMs: 0 };
+      } else {
+        nextPet = { ...nextPet, actionTimerMs: rem };
+      }
+    }
+
+    const livingAllies = combatants.filter((c) => c.alive && !c.isMonster && c.team === nextPet.team);
+    const fallenAllies = combatants.filter((c) => !c.alive && !c.isMonster && c.team === nextPet.team);
+
+    // 2. Special continuous behavior for `revive_helper`: rush to fallen teammate at 0.5x revive speed
+    if (nextPet.skillId === 'revive_helper') {
+      if (fallenAllies.length > 0) {
+        const progMap = battle.reviveState?.progressMsByTargetId ?? {};
+        const sortedFallen = [...fallenAllies].sort((a, b) => {
+          if (a.isBot !== b.isBot) return a.isBot ? 1 : -1;
+          return (progMap[b.id] ?? 0) - (progMap[a.id] ?? 0);
+        });
+        const rescueTarget = sortedFallen[0];
+        if (nextPet.actionState !== 'reviving' || nextPet.targetCombatantId !== rescueTarget.id) {
+          changed = true;
+          nextPet = {
+            ...nextPet,
+            actionState: 'reviving',
+            targetCombatantId: rescueTarget.id,
+            actionTimerMs: 0,
+            speechText: `咩～救救${rescueTarget.name}！`,
+            speechExpiresAt: now + 3_000,
+          };
+        }
+        return nextPet;
+      } else if (nextPet.actionState === 'reviving') {
+        changed = true;
+        nextPet = { ...nextPet, actionState: 'idle', targetCombatantId: null, actionTimerMs: 0 };
+      }
+    }
+
+    // 3. Advance periodic skill cooldown
+    const nextCd = Math.max(0, nextPet.cooldownMs - deltaMs);
+    if (nextCd !== nextPet.cooldownMs) changed = true;
+    if (nextCd > 0) {
+      return { ...nextPet, cooldownMs: nextCd };
+    }
+
+    // Reset cooldown when triggering
+    const resetCd = nextPet.maxCooldownMs;
+
+    // 4. Execute equipped skill
+    if (nextPet.skillId === 'heal_nuzzle') {
+      if (livingAllies.length === 0) return { ...nextPet, cooldownMs: 3_000 };
+      const sorted = [...livingAllies].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+      const targetAlly = sorted[0];
+      const needsHeal = targetAlly.hp < targetAlly.maxHp;
+      if (needsHeal) {
+        const healAmt = Math.max(12, Math.round(targetAlly.maxHp * 0.07));
+        combatants = combatants.map((c) =>
+          c.id === targetAlly.id ? { ...c, hp: Math.min(c.maxHp, c.hp + healAmt) } : c,
+        );
+        floatingAdds.push({ targetId: targetAlly.id, value: `小羊補血 +${healAmt}`, tone: 'heal' });
+        logs = appendLog(
+          logs,
+          elapsedSec,
+          `小羊【${nextPet.name}】跑到 ${targetAlly.name} 身旁蹭蹭，回復 ${healAmt} HP！`,
+          'emerald',
+        );
+      } else {
+        const shieldAmt = Math.max(14, Math.round(targetAlly.maxHp * 0.05));
+        combatants = combatants.map((c) =>
+          c.id === targetAlly.id
+            ? { ...c, buffs: { ...c.buffs, shieldHp: c.buffs.shieldHp + shieldAmt } }
+            : c,
+        );
+        floatingAdds.push({ targetId: targetAlly.id, value: `小羊絨盾 +${shieldAmt}`, tone: 'buff' });
+      }
+      return {
+        ...nextPet,
+        cooldownMs: resetCd,
+        actionState: 'running_to_ally',
+        targetCombatantId: targetAlly.id,
+        actionTimerMs: 2_600,
+        speechText: needsHeal ? '咩～蹭蹭補血！' : '咩～元氣絨盾！',
+        speechExpiresAt: now + 2_800,
+      };
+    }
+
+    if (nextPet.skillId === 'revive_helper') {
+      // No fallen allies right now: give a comforting mini wool shield to lowest-HP ally
+      if (livingAllies.length === 0) return { ...nextPet, cooldownMs: 3_000 };
+      const sorted = [...livingAllies].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+      const targetAlly = sorted[0];
+      const shieldAmt = Math.max(18, Math.round(targetAlly.maxHp * 0.06));
+      combatants = combatants.map((c) =>
+        c.id === targetAlly.id
+          ? { ...c, buffs: { ...c.buffs, shieldHp: c.buffs.shieldHp + shieldAmt } }
+          : c,
+      );
+      floatingAdds.push({ targetId: targetAlly.id, value: `急救絨盾 +${shieldAmt}`, tone: 'buff' });
+      return {
+        ...nextPet,
+        cooldownMs: resetCd,
+        actionState: 'running_to_ally',
+        targetCombatantId: targetAlly.id,
+        actionTimerMs: 2_400,
+        speechText: '咩～先套個防護盾！',
+        speechExpiresAt: now + 2_600,
+      };
+    }
+
+    if (nextPet.skillId === 'word_hint') {
+      const humanAllies = livingAllies.filter((c) => !c.isBot);
+      const candidates = humanAllies.length > 0 ? humanAllies : livingAllies;
+      if (candidates.length === 0) return { ...nextPet, cooldownMs: 4_000 };
+      const pickedAlly = candidates[Math.floor(Math.random() * candidates.length)];
+      const rawPool = poolsByCombatantId[pickedAlly.id] ?? [];
+      const effectivePool = getEffectivePoolForVerification(rawPool, bossMechanic);
+      const formable = findCuratedFormableWords(
+        effectivePool,
+        battle.dictSettings,
+        battle.usedWords,
+        0,
+      ).filter((w) => !usedHintWords.has(w.word));
+
+      const enemyTarget = combatants.find((c) => c.alive && c.team !== nextPet.team);
+      const decree = battle.bossPhase === 1 ? bossMechanic?.activeDecree : null;
+
+      if (formable.length > 0) {
+        const ranked = [...formable].sort((a, b) => {
+          const score = (w: WordEntry): number => {
+            let s = 0;
+            if (decree === 'bible_trial' && (w.isBible || w.category === 'bible')) s += 120;
+            if (enemyTarget && getHitWeaknesses(w, enemyTarget.weaknesses).length > 0) s += 45;
+            if (w.isBible || w.category === 'bible') s += 25;
+            if (w.isIdiom || w.category === 'idiom') s += 15;
+            s += Math.min(4, Array.from(w.word).length) * 4;
+            return s;
+          };
+          return score(b) - score(a);
+        });
+        const topSlice = ranked.slice(0, Math.min(4, ranked.length));
+        const chosen = topSlice[Math.floor(Math.random() * topSlice.length)];
+        usedHintWords.add(chosen.word);
+        const chars = Array.from(chosen.word);
+        const firstChar = chars[0] ?? chosen.word.slice(0, 1);
+        const hitsWeakness = Boolean(
+          enemyTarget && getHitWeaknesses(chosen, enemyTarget.weaknesses).length > 0,
+        );
+        const isBible = Boolean(chosen.isBible || chosen.category === 'bible');
+
+        floatingAdds.push({
+          targetId: pickedAlly.id,
+          value: `提示「${firstChar}…」!`,
+          tone: 'buff',
+        });
+        logs = appendLog(
+          logs,
+          elapsedSec,
+          `小羊【${nextPet.name}】給 ${pickedAlly.name} 靈感提示：可組「${firstChar}…」開頭的 ${chars.length} 字詞！`,
+          'sky',
+        );
+
+        return {
+          ...nextPet,
+          cooldownMs: resetCd,
+          actionState: 'running_to_ally',
+          targetCombatantId: pickedAlly.id,
+          actionTimerMs: 3_000,
+          activeHint: {
+            targetCombatantId: pickedAlly.id,
+            targetName: pickedAlly.name,
+            firstChar,
+            wordLength: chars.length,
+            isBible,
+            hitsWeakness,
+            expiresAt: now + 13_000,
+          },
+          speechText: `咩～試試「${firstChar}…」！`,
+          speechExpiresAt: now + 13_000,
+        };
+      }
+      return { ...nextPet, cooldownMs: 6_000 };
+    }
+
+    if (nextPet.skillId === 'shield_bonk') {
+      const boss = combatants.find((c) => c.alive && c.team !== nextPet.team);
+      if (!boss) return { ...nextPet, cooldownMs: 4_000 };
+      const bonkDmg = boss.buffs.invincibleMs > 0 ? 0 : Math.max(18, Math.round(boss.maxHp * 0.014));
+      let didBreak = false;
+      let extendedBreak = false;
+
+      combatants = combatants.map((c) => {
+        if (c.id !== boss.id) return c;
+        const nextHp = Math.max(0, c.hp - bonkDmg);
+        let nextShields = c.shields;
+        let nextBroken = c.isBroken;
+        let nextBreakMs = c.breakRemainingMs;
+        let nextAtb = c.atb;
+        if (c.isBroken) {
+          nextBreakMs = c.breakRemainingMs + 1_000;
+          extendedBreak = true;
+        } else if (c.shields > 0) {
+          nextShields = Math.max(0, c.shields - 1);
+          if (nextShields === 0) {
+            nextBroken = true;
+            nextBreakMs = battle.breakDurationMs ?? BREAK_DURATION_MS;
+            nextAtb = 0;
+            didBreak = true;
+          }
+        }
+        return {
+          ...c,
+          hp: nextHp,
+          alive: nextHp > 0,
+          shields: nextShields,
+          isBroken: nextBroken,
+          breakRemainingMs: nextBreakMs,
+          atb: nextAtb,
+        };
+      });
+
+      if (bonkDmg > 0) {
+        bossDamaged = true;
+        totalDamageDealt += bonkDmg;
+        floatingAdds.push({ targetId: boss.id, value: `咩咩頭槌 -${bonkDmg}`, tone: 'weak' });
+      }
+      if (didBreak) {
+        totalBreaks += 1;
+        triggeredBreakActorId = livingAllies[0]?.id ?? boss.id;
+        floatingAdds.push({
+          targetId: boss.id,
+          value: formatBreakLabel(battle.breakDurationMs ?? BREAK_DURATION_MS),
+          tone: 'break',
+        });
+      } else if (extendedBreak) {
+        floatingAdds.push({ targetId: boss.id, value: '破防延長 +1s!', tone: 'break' });
+      } else {
+        floatingAdds.push({ targetId: boss.id, value: '小羊破盾 -1', tone: 'weak' });
+      }
+      logs = appendLog(
+        logs,
+        elapsedSec,
+        `小羊【${nextPet.name}】使出咩咩頭槌撞向 ${boss.name}，造成 ${bonkDmg} 傷害並${
+          didBreak ? '擊破護盾觸發 BREAK！' : extendedBreak ? '延長破防 1 秒！' : '削掉 1 層護盾！'
+        }`,
+        didBreak ? 'gold' : 'sky',
+      );
+      return {
+        ...nextPet,
+        cooldownMs: resetCd,
+        actionState: 'charging_boss',
+        targetCombatantId: boss.id,
+        actionTimerMs: 2_000,
+        speechText: '咩咩頭槌！！',
+        speechExpiresAt: now + 2_200,
+      };
+    }
+
+    if (nextPet.skillId === 'symbol_fetch') {
+      if (livingAllies.length === 0) return { ...nextPet, cooldownMs: 4_000 };
+      const enemyWeaknesses = getAllEnemyWeaknesses(combatants, nextPet.team);
+      const incompleteAllies = livingAllies.filter(
+        (a) => (poolsByCombatantId[a.id] ?? []).filter((t) => t.kind !== 'wildcard').length < 37,
+      );
+      const targetAlly =
+        incompleteAllies.length > 0
+          ? incompleteAllies[Math.floor(Math.random() * incompleteAllies.length)]
+          : livingAllies[Math.floor(Math.random() * livingAllies.length)];
+
+      const currentPool = poolsByCombatantId[targetAlly.id] ?? [];
+      const unlocked = unlockNextZhuyinSymbol(currentPool, enemyWeaknesses);
+
+      if (unlocked.unlockedSymbol) {
+        poolsByCombatantId = {
+          ...poolsByCombatantId,
+          [targetAlly.id]: unlocked.nextPool,
+        };
+        lastUnlockedByCombatantId = {
+          ...lastUnlockedByCombatantId,
+          [targetAlly.id]: { symbol: unlocked.unlockedSymbol, timestamp: now },
+        };
+        const refreshedHints = findCuratedFormableWords(
+          unlocked.nextPool,
+          battle.dictSettings,
+          battle.usedWords,
+          0,
+        );
+        hintWordByCombatantId = {
+          ...hintWordByCombatantId,
+          [targetAlly.id]: refreshedHints[0]?.word ?? hintWordByCombatantId[targetAlly.id] ?? '',
+        };
+        floatingAdds.push({
+          targetId: targetAlly.id,
+          value: `小羊叼來「${unlocked.unlockedSymbol}」!`,
+          tone: 'energy',
+        });
+        logs = appendLog(
+          logs,
+          elapsedSec,
+          `小羊【${nextPet.name}】幫 ${targetAlly.name} 叼來了新注音「${unlocked.unlockedSymbol}」！`,
+          'sky',
+        );
+        return {
+          ...nextPet,
+          cooldownMs: resetCd,
+          actionState: 'running_to_ally',
+          targetCombatantId: targetAlly.id,
+          actionTimerMs: 2_600,
+          speechText: `咩～叼來「${unlocked.unlockedSymbol}」音！`,
+          speechExpiresAt: now + 2_800,
+        };
+      }
+
+      combatants = combatants.map((c) =>
+        c.id === targetAlly.id ? { ...c, energy: Math.min(c.maxEnergy, c.energy + 1) } : c,
+      );
+      floatingAdds.push({ targetId: targetAlly.id, value: '小羊送能量 +1!', tone: 'energy' });
+      return {
+        ...nextPet,
+        cooldownMs: resetCd,
+        actionState: 'running_to_ally',
+        targetCombatantId: targetAlly.id,
+        actionTimerMs: 2_200,
+        speechText: '咩～送你 +1 能量！',
+        speechExpiresAt: now + 2_400,
+      };
+    }
+
+    if (nextPet.skillId === 'bible_chorus') {
+      // Periodic secondary utility: cool down 1 urgent heated lava tile if present on any teammate
+      const heatedMap = bossMechanic?.heatedTilesByCombatantId;
+      if (heatedMap) {
+        let bestTargetId: string | null = null;
+        let bestTile: HeatedTileEntry | null = null;
+        for (const ally of livingAllies) {
+          const list = heatedMap[ally.id] ?? [];
+          for (const entry of list) {
+            if (!bestTile || entry.remainingMs < bestTile.remainingMs) {
+              bestTile = entry;
+              bestTargetId = ally.id;
+            }
+          }
+        }
+        if (bestTargetId && bestTile && bossMechanic) {
+          const nextList = (heatedMap[bestTargetId] ?? []).filter(
+            (e) => e.symbol !== bestTile!.symbol,
+          );
+          bossMechanic = {
+            ...bossMechanic,
+            heatedTilesByCombatantId: {
+              ...heatedMap,
+              [bestTargetId]: nextList,
+            },
+          };
+          floatingAdds.push({
+            targetId: bestTargetId,
+            value: `小羊吹涼「${bestTile.symbol}」!`,
+            tone: 'buff',
+          });
+          return {
+            ...nextPet,
+            cooldownMs: resetCd,
+            actionState: 'running_to_ally',
+            targetCombatantId: bestTargetId,
+            actionTimerMs: 2_400,
+            speechText: `呼呼～吹涼「${bestTile.symbol}」！`,
+            speechExpiresAt: now + 2_600,
+          };
+        }
+      }
+      return { ...nextPet, cooldownMs: 5_000 };
+    }
+
+    return { ...nextPet, cooldownMs: resetCd };
+  });
+
+  if (!changed) return battle;
+
+  let updated: BattleState = {
+    ...battle,
+    combatants,
+    poolsByCombatantId,
+    hintWordByCombatantId,
+    lastUnlockedByCombatantId,
+    bossMechanic,
+    lambPets: nextLambPets,
+    logs,
+    totalBreaks,
+    totalDamageDealt,
+    recentFloatingEvents:
+      floatingAdds.length > 0
+        ? pushFloatingEvents(battle.recentFloatingEvents, floatingAdds, now)
+        : battle.recentFloatingEvents,
+  };
+
+  if (triggeredBreakActorId) {
+    updated = applyBossBreakMechanicTrigger(updated, triggeredBreakActorId, now);
+  }
+  if (bossDamaged) {
+    updated = checkBossPhaseTransition(updated, now);
+    updated = evaluateBattleEnd(updated);
+  }
+  return updated;
+}
+
+/**
+ * Coordinates AI Bot teammates so living bots actively help hold-revive fallen allies
+ * (prioritizing human players and teammates with existing revive progress).
+ */
+export function syncBotReviveChannels(battle: BattleState): BattleState {
+  if (battle.status !== 'ongoing' || battle.paused) return battle;
+
+  const bots = battle.combatants.filter((c) => c.isBot && !c.isMonster);
+  if (bots.length === 0) return battle;
+
+  const boss = battle.mode !== 'pvp' ? battle.combatants.find((c) => c.isMonster && c.alive) : null;
+  const bossNearDeath = Boolean(boss && boss.hp / Math.max(1, boss.maxHp) < 0.1);
+
+  let next = battle;
+  for (const bot of bots) {
+    if (!bot.alive) {
+      if (isRevivingTeammate(next, bot.id)) {
+        next = setReviveTarget(next, bot.id, null);
+      }
+      continue;
+    }
+
+    const fallenAllies = next.combatants.filter(
+      (c) => !c.alive && !c.isMonster && c.team === bot.team && c.id !== bot.id,
+    );
+
+    if (fallenAllies.length === 0) {
+      if (isRevivingTeammate(next, bot.id)) {
+        next = setReviveTarget(next, bot.id, null);
+      }
+      continue;
+    }
+
+    const progressMap = next.reviveState?.progressMsByTargetId ?? {};
+    const sortedFallen = [...fallenAllies].sort((a, b) => {
+      if (a.isBot !== b.isBot) return a.isBot ? 1 : -1;
+      const progDiff = (progressMap[b.id] ?? 0) - (progressMap[a.id] ?? 0);
+      if (progDiff !== 0) return progDiff;
+      return a.id.localeCompare(b.id);
+    });
+
+    const topTarget = sortedFallen[0];
+    const topProgress = progressMap[topTarget.id] ?? 0;
+
+    // If the Boss is below 10% HP and the fallen ally isn't already halfway revived, finish the Boss first.
+    if (bossNearDeath && topProgress < REVIVE_BASE_DURATION_MS * 0.5) {
+      if (isRevivingTeammate(next, bot.id)) {
+        next = setReviveTarget(next, bot.id, null);
+      }
+      continue;
+    }
+
+    if (next.reviveState?.activeRescuerToTarget?.[bot.id] !== topTarget.id) {
+      next = setReviveTarget(next, bot.id, topTarget.id);
+    }
+  }
+
+  return next;
+}
+
+/**
  * Real-time Computer Bot helper: finds a valid unused word from the bot's own expanding pool.
  */
 export function pickBotWordToSubmit(battle: BattleState, botId: string): SubmitWordParams | null {
   const bot = battle.combatants.find((c) => c.id === botId);
   if (!bot || !bot.alive) return null;
+  if (isRevivingTeammate(battle, botId)) return null;
 
-  const pool = battle.poolsByCombatantId[botId] ?? [];
+  const rawPool = battle.poolsByCombatantId[botId] ?? [];
+  const pool = getEffectivePoolForVerification(rawPool, battle.bossMechanic);
   const formable = findCuratedFormableWords(pool, battle.dictSettings, battle.usedWords, 0);
   if (formable.length === 0) return null;
 
   const target = getDefaultEnemyTarget(battle, bot);
   if (!target) return null;
 
-  const weakWords = formable.filter((w) => getHitWeaknesses(w, target.weaknesses).length > 0);
-  const chosen = weakWords[0] ?? formable[0];
+  const heatedSyms = new Set(
+    (battle.bossMechanic?.heatedTilesByCombatantId?.[botId] ?? []).map((h) => h.symbol),
+  );
+  const decree = battle.bossPhase === 1 ? battle.bossMechanic?.activeDecree : null;
+
+  const scoreWord = (w: WordEntry): number => {
+    let score = 0;
+    if (getHitWeaknesses(w, target.weaknesses).length > 0) score += 30;
+    if (heatedSyms.size > 0 && w.tiles.some((t) => heatedSyms.has(t))) score += 25;
+    if (decree === 'bible_trial' && (w.isBible || w.category === 'bible')) score += 120;
+    if (decree === 'long_word' && w.word.length >= 3) score += 35;
+    score += w.word.length * 4;
+    return score;
+  };
+
+  const sorted = [...formable].sort((a, b) => scoreWord(b) - scoreWord(a));
+  const chosen = sorted[0];
 
   return {
     actorId: botId,
@@ -2013,6 +3923,7 @@ export function pickBotWordToSubmit(battle: BattleState, botId: string): SubmitW
 export function pickBotSkillToCast(battle: BattleState, botId: string): CastSkillParams | null {
   const bot = battle.combatants.find((c) => c.id === botId);
   if (!bot || !bot.alive || !bot.jobId) return null;
+  if (isRevivingTeammate(battle, botId)) return null;
 
   const job = JOBS[bot.jobId];
   const target = getDefaultEnemyTarget(battle, bot);

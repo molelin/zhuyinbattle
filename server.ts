@@ -10,11 +10,16 @@ import {
   advanceBattleTick,
   castHeroSkill,
   createInitialBattleState,
+  getEffectivePoolForVerification,
+  isRevivingTeammate,
+  patLambPet,
   pickBotSkillToCast,
   pickBotWordToSubmit,
   redrawPersonalPool,
   sanitizeBattleForPlayer,
+  setReviveTarget,
   submitHeroWord,
+  syncBotReviveChannels,
   toggleBattlePause,
 } from './src/shared/battleEngine.ts';
 import { getNextStage } from './src/shared/jobs.ts';
@@ -226,14 +231,16 @@ function startBattleTickLoop(code: string) {
       return;
     }
 
-    // 1. Advance real-time 3:00 timer, Boss ATB, BREAK countdown, and Buff timers
+    // 1. Advance real-time 3:00 timer, Boss ATB, BREAK countdown, Buffs, and Revive channels
     latest.battle = advanceBattleTick(latest.battle, TICK_MS);
 
-    // 2. Drive real-time Computer Bot allies/opponents
+    // 2. Drive real-time Computer Bot allies/opponents (including helping revive fallen teammates)
     const tickNow = Date.now();
     if (latest.battle.status === 'ongoing') {
+      latest.battle = syncBotReviveChannels(latest.battle);
       for (const c of latest.battle.combatants) {
         if (!c.isBot || c.isMonster || !c.alive) continue;
+        if (isRevivingTeammate(latest.battle, c.id)) continue;
         const sched = latest.botSchedules[c.id] ?? {
           nextWordAt: tickNow + 4000,
           nextSkillAt: tickNow + 3000,
@@ -298,6 +305,15 @@ function finalizeRoomDeparture(code: string, playerId: string, forceRemoveSlot: 
   const state = rooms.get(code);
   if (!state) return;
   clearDisconnectTimer(state, playerId);
+
+  const departingSlot = state.room.slots.find((s) => s.playerId === playerId);
+  if (departingSlot && state.battle && state.battle.status === 'ongoing') {
+    const clearedBattle = setReviveTarget(state.battle, departingSlot.id, null);
+    if (clearedBattle !== state.battle) {
+      state.battle = clearedBattle;
+      broadcastBattleState(code);
+    }
+  }
 
   if (state.room.status === 'lobby' || forceRemoveSlot) {
     state.room.slots = state.room.slots.filter((s) => s.playerId !== playerId);
@@ -775,7 +791,10 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
     const actor = battleSnapshot.combatants.find((c) => c.id === mySlot.id);
     if (!actor || !actor.alive) return;
 
-    const myPool = battleSnapshot.poolsByCombatantId[mySlot.id] ?? [];
+    const myPool = getEffectivePoolForVerification(
+      battleSnapshot.poolsByCombatantId[mySlot.id] ?? [],
+      battleSnapshot.bossMechanic,
+    );
     const poolSymbols = myPool.filter((t) => t.kind !== 'wildcard').map((t) => t.symbol);
     const wildcardCount = myPool.filter((t) => t.kind === 'wildcard').length;
 
@@ -840,6 +859,24 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
 
     sendJson(session.ws, { type: 'battle:word_feedback', feedback: res.feedback });
     broadcastBattleState(room.code);
+    return;
+  }
+
+  if (msg.type === 'battle:set_revive') {
+    const nextBattle = setReviveTarget(state.battle, mySlot.id, msg.targetId);
+    if (nextBattle !== state.battle) {
+      state.battle = nextBattle;
+      broadcastBattleState(room.code);
+    }
+    return;
+  }
+
+  if (msg.type === 'battle:pat_lamb') {
+    const nextBattle = patLambPet(state.battle, mySlot.id, msg.petId);
+    if (nextBattle !== state.battle) {
+      state.battle = nextBattle;
+      broadcastBattleState(room.code);
+    }
     return;
   }
 

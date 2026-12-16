@@ -32,10 +32,15 @@ import {
   advanceBattleTick,
   castHeroSkill,
   createInitialBattleState,
+  getEffectivePoolForVerification,
+  isRevivingTeammate,
+  patLambPet,
   pickBotSkillToCast,
   pickBotWordToSubmit,
   redrawPersonalPool,
+  setReviveTarget,
   submitHeroWord,
+  syncBotReviveChannels,
   toggleBattlePause,
 } from '../shared/battleEngine.ts';
 import { getNextStage } from '../shared/jobs.ts';
@@ -51,6 +56,7 @@ import type {
   WordSubmitFeedback,
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
+import { getEquippedLambPets } from '../utils/storage.ts';
 import { verifyWordWithFallback } from '../utils/wordApiClient.ts';
 
 const TICK_MS = 250;
@@ -85,7 +91,9 @@ type ActionType =
   | 'submit_word'
   | 'cast_skill'
   | 'redraw_pool'
-  | 'toggle_pause';
+  | 'toggle_pause'
+  | 'set_revive'
+  | 'pat_lamb';
 
 interface FirestoreRoomActionDoc {
   id: string;
@@ -169,6 +177,8 @@ export interface MultiplayerApi {
   redrawPool: () => void;
   submitWord: (word: string, targetId?: string) => void;
   castSkill: (params: { skillId: string; targetId?: string }) => void;
+  setReviveTarget: (targetId: string | null) => void;
+  patLamb: (petId: string) => void;
 }
 
 /** Recursively strip undefined properties so Firestore never throws Unsupported field value: undefined */
@@ -680,6 +690,18 @@ export function useMultiplayer(
         return { battle: nextBattle };
       }
 
+      if (actionType === 'set_revive') {
+        const nextBattle = setReviveTarget(curBattle, actorSlot.id, payload.targetId ?? null);
+        if (nextBattle === curBattle) return null;
+        return { battle: nextBattle };
+      }
+
+      if (actionType === 'pat_lamb' && payload.targetId) {
+        const nextBattle = patLambPet(curBattle, actorSlot.id, payload.targetId);
+        if (nextBattle === curBattle) return null;
+        return { battle: nextBattle };
+      }
+
       if (actionType === 'cast_skill' && payload.skillId) {
         const nextBattle = castHeroSkill(curBattle, {
           actorId: actorSlot.id,
@@ -897,12 +919,36 @@ export function useMultiplayer(
             significantEvent = true;
           }
         }
+        if (!significantEvent && (baseBattle.bossMechanic || next.bossMechanic)) {
+          const bm0 = baseBattle.bossMechanic;
+          const bm1 = next.bossMechanic;
+          const prevHeatCount = Object.values(bm0?.heatedTilesByCombatantId ?? {}).reduce(
+            (s, arr) => s + arr.length,
+            0,
+          );
+          const nextHeatCount = Object.values(bm1?.heatedTilesByCombatantId ?? {}).reduce(
+            (s, arr) => s + arr.length,
+            0,
+          );
+          if (
+            Boolean((bm0?.regenChannelMs ?? 0) > 0) !== Boolean((bm1?.regenChannelMs ?? 0) > 0) ||
+            Boolean((bm0?.breathChargeMs ?? 0) > 0) !== Boolean((bm1?.breathChargeMs ?? 0) > 0) ||
+            bm0?.activeDecree !== bm1?.activeDecree ||
+            bm0?.silencedSymbol !== bm1?.silencedSymbol ||
+            bm0?.lastAbsorbedEvent?.timestamp !== bm1?.lastAbsorbedEvent?.timestamp ||
+            prevHeatCount !== nextHeatCount
+          ) {
+            significantEvent = true;
+          }
+        }
 
-        // Drive Computer Bot allies/opponents on Host
+        // Drive Computer Bot allies/opponents on Host (including helping revive fallen teammates)
         const tickNow = Date.now();
         if (next.status === 'ongoing') {
+          next = syncBotReviveChannels(next);
           for (const c of next.combatants) {
             if (!c.isBot || c.isMonster || !c.alive) continue;
+            if (isRevivingTeammate(next, c.id)) continue;
             const sched = botSchedulesRef.current[c.id] ?? {
               nextWordAt: tickNow + 1800,
               nextSkillAt: tickNow + 2600,
@@ -932,6 +978,26 @@ export function useMultiplayer(
                 sched.nextSkillAt = tickNow + 1200;
               }
             }
+          }
+        }
+
+        if (!significantEvent) {
+          const prevRescuers = JSON.stringify(baseBattle.reviveState?.activeRescuerToTarget ?? {});
+          const nextRescuers = JSON.stringify(next.reviveState?.activeRescuerToTarget ?? {});
+          if (prevRescuers !== nextRescuers) {
+            significantEvent = true;
+          }
+        }
+        if (!significantEvent && (baseBattle.lambPets?.length || next.lambPets?.length)) {
+          const lambSig = (b: BattleState) =>
+            (b.lambPets ?? [])
+              .map(
+                (p) =>
+                  `${p.id}:${p.actionState}:${p.speechExpiresAt ?? 0}:${p.activeHint?.expiresAt ?? 0}:${p.targetCombatantId ?? ''}`,
+              )
+              .join('|');
+          if (lambSig(baseBattle) !== lambSig(next)) {
+            significantEvent = true;
           }
         }
 
@@ -1363,6 +1429,7 @@ export function useMultiplayer(
           stageId: nextStage,
           dictSettings: latest.dictSettings,
           slots: latest.slots,
+          lambPets: latest.mode === 'coop' ? getEquippedLambPets() : undefined,
         });
         return {
           stageId: nextStage,
@@ -1421,6 +1488,17 @@ export function useMultiplayer(
     [dispatchMemberAction],
   );
 
+  const setReviveChannel = useCallback(
+    (targetId: string | null) =>
+      dispatchMemberAction('set_revive', targetId ? { targetId } : {}),
+    [dispatchMemberAction],
+  );
+
+  const patLamb = useCallback(
+    (petId: string) => dispatchMemberAction('pat_lamb', { targetId: petId }),
+    [dispatchMemberAction],
+  );
+
   const submitWord = useCallback(
     (rawWord: string, targetId?: string) => {
       const cur = roomDocRef.current;
@@ -1431,7 +1509,10 @@ export function useMultiplayer(
       const actorSlot = cur.slots.find((s) => s.playerId === uid);
       if (!actorSlot) return;
 
-      const myPool = curBattle.poolsByCombatantId[actorSlot.id] ?? [];
+      const myPool = getEffectivePoolForVerification(
+        curBattle.poolsByCombatantId[actorSlot.id] ?? [],
+        curBattle.bossMechanic,
+      );
       const poolSymbols = myPool.filter((t) => t.kind !== 'wildcard').map((t) => t.symbol);
       const wildcardCount = myPool.filter((t) => t.kind === 'wildcard').length;
 
@@ -1570,6 +1651,8 @@ export function useMultiplayer(
       redrawPool: peerMp.redrawPool,
       submitWord: peerMp.submitWord,
       castSkill: peerMp.castSkill,
+      setReviveTarget: peerMp.setReviveTarget,
+      patLamb: peerMp.patLamb,
     };
   }
 
@@ -1614,5 +1697,7 @@ export function useMultiplayer(
     redrawPool,
     submitWord,
     castSkill,
+    setReviveTarget: setReviveChannel,
+    patLamb,
   };
 }

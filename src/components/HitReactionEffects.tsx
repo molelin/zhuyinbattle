@@ -576,16 +576,111 @@ export function UnitStatusBurstOverlay({
 }
 
 /**
- * Subtle persistent cracked-aura visual around a Boss while in BREAK staggered posture
+ * HD-2D BREAK / Stunned ambient visual:
+ * - Soft golden ground glow + rising broken-guard motes behind the Boss sprite
+ * - Tilted dizzy halo ring with 3 orbiting golden stars near the Boss's crown
  */
 export function BossBreakAmbientOverlay({ paused }: { paused: boolean }) {
+  const breakMotes = [
+    { left: '22%', bottom: '14%', size: 4, delay: '0s', dx: '-8px' },
+    { left: '40%', bottom: '10%', size: 5, delay: '0.55s', dx: '6px' },
+    { left: '62%', bottom: '12%', size: 4, delay: '1.15s', dx: '-5px' },
+    { left: '78%', bottom: '16%', size: 3.5, delay: '1.75s', dx: '9px' },
+  ];
+
+  const orbitStars = [
+    { delay: '0s', color: '#fef08a', glow: 'rgba(250,204,21,0.95)', size: 14 },
+    { delay: '-0.7s', color: '#facc15', glow: 'rgba(245,158,11,0.9)', size: 11 },
+    { delay: '-1.4s', color: '#fffbeb', glow: 'rgba(254,240,138,0.95)', size: 12 },
+  ];
+
   return (
-    <div className="absolute inset-0 pointer-events-none z-20">
-      <div
-        className={`absolute inset-x-3 bottom-3 h-10 rounded-full border-2 border-dashed border-[#facc15]/60 ${
-          paused ? '' : 'animate-pulse'
-        }`}
-      />
-    </div>
+    <>
+      {/* Back layer (behind Boss sprite): soft warm-gold ground radiance & rising shattered-guard motes */}
+      <div className="absolute inset-0 pointer-events-none z-[5]" aria-hidden="true">
+        <div
+          className={`absolute -left-[6%] -right-[6%] bottom-0 h-10 sm:h-12 rounded-full blur-md ${
+            paused ? 'opacity-65' : 'animate-break-ground-pulse'
+          }`}
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(254,240,138,0.34) 0%, rgba(245,158,11,0.16) 48%, transparent 74%)',
+          }}
+        />
+
+        {breakMotes.map((mote, idx) => (
+          <span
+            key={idx}
+            className={`absolute rounded-full bg-[#fef08a] ${
+              paused ? 'opacity-40' : 'animate-break-mote-rise'
+            }`}
+            style={
+              {
+                left: mote.left,
+                bottom: mote.bottom,
+                width: `${mote.size}px`,
+                height: `${mote.size}px`,
+                animationDelay: mote.delay,
+                boxShadow: '0 0 8px rgba(250, 204, 21, 0.9)',
+                '--mote-dx': mote.dx,
+              } as CSSProperties
+            }
+          />
+        ))}
+      </div>
+
+      {/* Front head-level layer: delicate tilted dizzy halo + 3 orbiting 4-point HD-2D stars */}
+      <div className="absolute inset-x-0 top-1 pointer-events-none z-20 flex justify-center" aria-hidden="true">
+        <div className="relative w-24 h-8 flex items-center justify-center">
+          {/* Subtle translucent golden elliptical orbit trail */}
+          <svg
+            viewBox="0 0 110 34"
+            className="w-full h-full overflow-visible opacity-65"
+            fill="none"
+          >
+            <defs>
+              <linearGradient id="bossBreakOrbitGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#facc15" stopOpacity="0.12" />
+                <stop offset="50%" stopColor="#fef08a" stopOpacity="0.65" />
+                <stop offset="100%" stopColor="#facc15" stopOpacity="0.12" />
+              </linearGradient>
+            </defs>
+            <ellipse
+              cx="55"
+              cy="17"
+              rx="42"
+              ry="10"
+              stroke="url(#bossBreakOrbitGrad)"
+              strokeWidth="1.25"
+            />
+          </svg>
+
+          {/* 3 orbiting golden 4-point dizzy stars */}
+          {orbitStars.map((star, idx) => (
+            <svg
+              key={idx}
+              width={star.size}
+              height={star.size}
+              viewBox="0 0 16 16"
+              fill="none"
+              className={`absolute left-1/2 top-1/2 ${
+                paused ? '' : 'animate-break-star-orbit'
+              }`}
+              style={{
+                marginLeft: `${-star.size / 2}px`,
+                marginTop: `${-star.size / 2}px`,
+                animationDelay: star.delay,
+                filter: `drop-shadow(0 0 6px ${star.glow})`,
+              }}
+            >
+              <path
+                d="M8 0.5 L9.8 6.2 L15.5 8 L9.8 9.8 L8 15.5 L6.2 9.8 L0.5 8 L6.2 6.2 Z"
+                fill={star.color}
+              />
+            </svg>
+          ))}
+        </div>
+      </div>
+    </>
   );
 }

@@ -11,7 +11,10 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Scale,
   Shield,
+  Sparkles,
+  Sprout,
   Swords,
   Trophy,
   Volume2,
@@ -26,9 +29,14 @@ import {
   type AchievementDefinition,
   type PoolSkinId,
 } from '../shared/achievements.ts';
-import { computeBattleMvp } from '../shared/battleEngine.ts';
+import {
+  computeBattleMvp,
+  REVIVE_BASE_DURATION_MS,
+  REVIVE_LAMB_SPEED_MULTIPLIER,
+} from '../shared/battleEngine.ts';
 import { getCategoryLabel } from '../shared/dictionary.ts';
 import { JOBS, STAGES, getBossPartyScaling, getNextStage } from '../shared/jobs.ts';
+import { LAMB_SKILLS, LOST_LAMB_DEFS } from '../shared/lambPets.ts';
 import type {
   BattleState,
   Combatant,
@@ -37,7 +45,11 @@ import type {
 import { preloadChromaKeyedCombatVfx } from '../utils/chromaKeyVfx.ts';
 import { sound } from '../utils/sound.ts';
 import { STAGE_BACKDROPS, STAGE_FALLBACK_GRADIENTS } from '../utils/stageAssets.ts';
-import { StageCameraController, type CameraImpulseKind } from '../utils/stageCamera.ts';
+import {
+  StageCameraController,
+  getUltimateCameraKind,
+  type CameraImpulseKind,
+} from '../utils/stageCamera.ts';
 import {
   BattleStageVfx,
   deriveSkillVfx,
@@ -45,6 +57,10 @@ import {
   type ActiveSkillVfx,
   type ActiveWordVfx,
 } from './BattleStageVfx.tsx';
+import {
+  UltimateCutInOverlay,
+  type ActiveUltimateCutInEntry,
+} from './UltimateCutInOverlay.tsx';
 import {
   BossBreakAmbientOverlay,
   StatusIconBadge,
@@ -78,6 +94,8 @@ interface BattleArenaProps {
   onCastSkill: (params: { skillId: string; targetId?: string }) => void;
   onTogglePause: () => void;
   onRedrawPool?: () => void;
+  onSetReviveTarget?: (targetId: string | null) => void;
+  onPatLamb?: (petId: string) => void;
   onRestartOrLobby: () => void;
   onNextStage?: () => void;
   onExit: () => void;
@@ -103,6 +121,8 @@ const BATTLE_TIPS_PVE = [
   '2 字詞 +1、3 字詞 +2、成語或聖經詞 +3 能量，每詞再解鎖 +1 新注音。',
   '命中首領弱點立即削盾並額外 +1 能量，加速觸發 BREAK 破防。',
   '護盾歸零會定身首領並承受 1.8× 技能重創，留奧義趁機爆發！',
+  '隊友倒地時可停止輸入並長按該角色 8 秒復活，越多人長按速度越快！',
+  '已解救的小羊會隨隊幫忙！看到牠頭上出現愛心時點擊摸摸牠，立刻 +1 能量！',
   '首領半血後進入狂暴二階段，會重鑄護盾並切換弱點屬性。',
   '拼詞免管聲調，按 Esc 可隨時暫停調整節奏。',
 ] as const;
@@ -110,6 +130,7 @@ const BATTLE_TIPS_PVE = [
 const BATTLE_TIPS_PVP = [
   '2 字詞 +1、3 字詞 +2、成語或聖經詞 +3 能量，每詞再解鎖 +1 新注音。',
   '擊破對手護盾可短暫定身，抓準時機施放高費技能壓低血線！',
+  '隊友倒地時可停止輸入並長按該角色 8 秒復活，多人協力復活更快！',
   '最後 60 秒節奏升溫，優先輸入長詞觸發職業被動拉開優勢。',
 ] as const;
 
@@ -188,7 +209,9 @@ function classifyTargetHitReaction(
     const targetEvents = opts.recentEvents.filter((e) => e.targetId === target.id).slice(-3);
     const invBlocked =
       target.buffs.invincibleMs > 0 ||
-      targetEvents.some((e) => e.value.includes('無敵') || e.value.includes('聖城'));
+      targetEvents.some(
+        (e) => e.value.includes('無敵') || e.value.includes('聖城') || e.value.includes('免疫'),
+      );
     if (invBlocked) {
       return { kind: 'guard', timestamp: now, isInvincible: true };
     }
@@ -226,6 +249,8 @@ export function BattleArena({
   onSubmitWord,
   onCastSkill,
   onTogglePause,
+  onSetReviveTarget,
+  onPatLamb,
   onRestartOrLobby,
   onNextStage,
   onExit,
@@ -246,6 +271,8 @@ export function BattleArena({
   const [wordVfxList, setWordVfxList] = useState<ActiveWordVfx[]>([]);
   const [activeSkillVfx, setActiveSkillVfx] = useState<ActiveSkillVfx | null>(null);
   const [skillImpactReady, setSkillImpactReady] = useState<boolean>(true);
+  const [ultCutInEntries, setUltCutInEntries] = useState<ActiveUltimateCutInEntry[]>([]);
+  const [ultCutInExiting, setUltCutInExiting] = useState<boolean>(false);
   const [chargingIds, setChargingIds] = useState<Record<string, number>>({});
   const [lungingIds, setLungingIds] = useState<Record<string, number>>({});
   const [lungeTints, setLungeTints] = useState<Record<string, string>>({});
@@ -263,11 +290,22 @@ export function BattleArena({
   const [lambProgress, setLambProgress] = useState<RescuedLambProgress>(() => loadRescuedLambs());
   const [lambPhase, setLambPhase] = useState<'rescue' | 'summary'>('rescue');
   const [rescuedThisBattle, setRescuedThisBattle] = useState(false);
+  const [localHoldingReviveTargetId, setLocalHoldingReviveTargetId] = useState<string | null>(null);
+  const holdingReviveTargetRef = useRef<string | null>(null);
+  const onSetReviveTargetRef = useRef(onSetReviveTarget);
+  onSetReviveTargetRef.current = onSetReviveTarget;
+  const prevAliveByIdRef = useRef<Map<string, boolean>>(new Map());
 
   useEffect(() => {
     setLambPhase('rescue');
     setRescuedThisBattle(false);
     setLambProgress(loadRescuedLambs());
+    ultChainStartedAtRef.current = 0;
+    setUltCutInEntries([]);
+    setUltCutInExiting(false);
+    holdingReviveTargetRef.current = null;
+    setLocalHoldingReviveTargetId(null);
+    prevAliveByIdRef.current.clear();
   }, [battle.id]);
 
   const battleTips = battle.mode === 'pvp' ? BATTLE_TIPS_PVP : BATTLE_TIPS_PVE;
@@ -281,8 +319,10 @@ export function BattleArena({
   }, [showBattleTip, battle.status, battle.paused, battleTips.length]);
 
   const stageSectionRef = useRef<HTMLElement | null>(null);
+  const cockpitMainRef = useRef<HTMLElement | null>(null);
   const cameraRigRef = useRef<HTMLDivElement | null>(null);
   const cameraCtrlRef = useRef<StageCameraController | null>(null);
+  const viewportShakeCtrlRef = useRef<StageCameraController | null>(null);
   const lastAnimIdRef = useRef<string | null>(null);
   const lastWordIdRef = useRef<string | null>(null);
   const lastPhaseRef = useRef<1 | 2>(1);
@@ -294,6 +334,10 @@ export function BattleArena({
   const prevStatusSnapshotRef = useRef<Map<string, { atkUp: boolean; defDown: boolean }>>(new Map());
   const skillVfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skillPhaseTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const ultImpactTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const ultExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ultClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ultChainStartedAtRef = useRef<number>(0);
 
   // Measure actual stage width & height so Hero & Boss sprites always fit cleanly inside any portrait/landscape viewport
   useEffect(() => {
@@ -320,16 +364,32 @@ export function BattleArena({
     cameraCtrlRef.current?.trigger({ kind, direction });
   };
 
-  // Attach 60fps spring-damped camera controller directly to the inner diorama rig (zero React remounts!)
+  const triggerViewportShake = (
+    kind: CameraImpulseKind,
+    direction: 'right' | 'left' = 'right',
+    intensity = 0.42,
+  ) => {
+    viewportShakeCtrlRef.current?.trigger({ kind, direction, intensity });
+  };
+
+  // Attach 60fps spring-damped camera controllers to inner diorama rig & outer cockpit main (zero React remounts!)
   useEffect(() => {
-    const ctrl = new StageCameraController();
-    cameraCtrlRef.current = ctrl;
-    ctrl.attach(cameraRigRef.current);
+    const stageCtrl = new StageCameraController();
+    const viewportCtrl = new StageCameraController();
+    cameraCtrlRef.current = stageCtrl;
+    viewportShakeCtrlRef.current = viewportCtrl;
+    stageCtrl.attach(cameraRigRef.current);
+    viewportCtrl.attach(cockpitMainRef.current);
     return () => {
-      ctrl.stop();
-      ctrl.attach(null);
-      if (cameraCtrlRef.current === ctrl) {
+      stageCtrl.stop();
+      stageCtrl.attach(null);
+      viewportCtrl.stop();
+      viewportCtrl.attach(null);
+      if (cameraCtrlRef.current === stageCtrl) {
         cameraCtrlRef.current = null;
+      }
+      if (viewportShakeCtrlRef.current === viewportCtrl) {
+        viewportShakeCtrlRef.current = null;
       }
     };
   }, []);
@@ -411,6 +471,7 @@ export function BattleArena({
     const lungeTimersMap = lungeTimersRef.current;
     const statusTimersSet = statusBurstTimersRef.current;
     const skillPhaseTimersSet = skillPhaseTimersRef.current;
+    const ultImpactTimersSet = ultImpactTimersRef.current;
     return () => {
       for (const timer of hitTimersMap.values()) clearTimeout(timer);
       hitTimersMap.clear();
@@ -420,7 +481,11 @@ export function BattleArena({
       statusTimersSet.clear();
       for (const timer of skillPhaseTimersSet.values()) clearTimeout(timer);
       skillPhaseTimersSet.clear();
+      for (const timer of ultImpactTimersSet.values()) clearTimeout(timer);
+      ultImpactTimersSet.clear();
       if (skillVfxTimerRef.current) clearTimeout(skillVfxTimerRef.current);
+      if (ultExitTimerRef.current) clearTimeout(ultExitTimerRef.current);
+      if (ultClearTimerRef.current) clearTimeout(ultClearTimerRef.current);
     };
   }, []);
 
@@ -476,6 +541,138 @@ export function BattleArena({
     () => battle.combatants.filter((c) => c.alive && c.team !== myTeam),
     [battle.combatants, myTeam],
   );
+  const hasOtherLivingTeammates = useMemo(
+    () =>
+      battle.combatants.some(
+        (c) => !c.isMonster && c.alive && c.team === myTeam && c.id !== myCombatantId,
+      ),
+    [battle.combatants, myTeam, myCombatantId],
+  );
+
+  // Hold-to-revive helpers (optimistic local state + network sync)
+  const startReviveHold = (targetId: string) => {
+    if (battle.status !== 'ongoing' || battle.paused || !me?.alive || !onSetReviveTargetRef.current) {
+      return;
+    }
+    if (holdingReviveTargetRef.current === targetId) return;
+    holdingReviveTargetRef.current = targetId;
+    setLocalHoldingReviveTargetId(targetId);
+    sound.playCursor();
+    onSetReviveTargetRef.current(targetId);
+  };
+
+  const stopReviveHold = () => {
+    if (holdingReviveTargetRef.current === null) return;
+    holdingReviveTargetRef.current = null;
+    setLocalHoldingReviveTargetId(null);
+    onSetReviveTargetRef.current?.(null);
+  };
+
+  // Release hold safely if window loses focus, tab hides, or component unmounts
+  useEffect(() => {
+    const release = () => {
+      if (holdingReviveTargetRef.current !== null) {
+        holdingReviveTargetRef.current = null;
+        setLocalHoldingReviveTargetId(null);
+        onSetReviveTargetRef.current?.(null);
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) release();
+    };
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', onVisibility);
+      release();
+    };
+  }, []);
+
+  // Auto-release hold if battle ends/pauses, rescuer dies, or held teammate wakes up
+  useEffect(() => {
+    const heldId = holdingReviveTargetRef.current;
+    if (!heldId) return;
+    const heldUnit = battle.combatants.find((c) => c.id === heldId);
+    if (
+      battle.status !== 'ongoing' ||
+      battle.paused ||
+      !me?.alive ||
+      !heldUnit ||
+      heldUnit.alive
+    ) {
+      holdingReviveTargetRef.current = null;
+      setLocalHoldingReviveTargetId(null);
+      onSetReviveTargetRef.current?.(null);
+    }
+  }, [battle.status, battle.paused, battle.combatants, me?.alive]);
+
+  // Play warm heal chime whenever a fallen hero wakes up via hold-to-revive
+  useEffect(() => {
+    const prevAliveMap = prevAliveByIdRef.current;
+    let anyRevived = false;
+    for (const c of battle.combatants) {
+      if (c.isMonster) continue;
+      const wasAlive = prevAliveMap.get(c.id);
+      if (wasAlive === false && c.alive) {
+        anyRevived = true;
+      }
+      prevAliveMap.set(c.id, c.alive);
+    }
+    if (anyRevived) {
+      sound.playHeal();
+    }
+  }, [battle.combatants]);
+
+  const reviveHelpersByTarget = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const activeMap = battle.reviveState?.activeRescuerToTarget ?? {};
+    for (const [rescuerId, targetId] of Object.entries(activeMap)) {
+      const list = map.get(targetId) ?? [];
+      list.push(rescuerId);
+      map.set(targetId, list);
+    }
+    if (localHoldingReviveTargetId && myCombatantId && me?.alive) {
+      const list = map.get(localHoldingReviveTargetId) ?? [];
+      if (!list.includes(myCombatantId)) {
+        map.set(localHoldingReviveTargetId, [...list, myCombatantId]);
+      }
+    }
+    return map;
+  }, [battle.reviveState?.activeRescuerToTarget, localHoldingReviveTargetId, myCombatantId, me?.alive]);
+
+  const myRevivingTargetId =
+    localHoldingReviveTargetId ??
+    (myCombatantId ? (battle.reviveState?.activeRescuerToTarget?.[myCombatantId] ?? null) : null);
+
+  const myRevivingTargetName = useMemo(() => {
+    if (!myRevivingTargetId || !me?.alive || battle.status !== 'ongoing' || battle.paused) {
+      return null;
+    }
+    const target = battle.combatants.find((c) => c.id === myRevivingTargetId);
+    if (!target || target.alive) return null;
+    return target.name;
+  }, [myRevivingTargetId, me?.alive, battle.status, battle.paused, battle.combatants]);
+
+  // Active first-character word hint delivered by a rescued lamb companion to the local player
+  const myLambHint = useMemo(() => {
+    if (!myCombatantId || battle.status !== 'ongoing' || battle.paused) return null;
+    const now = Date.now();
+    for (const pet of battle.lambPets ?? []) {
+      if (
+        pet.activeHint &&
+        pet.activeHint.targetCombatantId === myCombatantId &&
+        pet.activeHint.expiresAt > now
+      ) {
+        return {
+          ...pet.activeHint,
+          lambName: pet.name,
+          lambId: pet.lambId,
+        };
+      }
+    }
+    return null;
+  }, [battle.lambPets, battle.status, battle.paused, myCombatantId]);
 
   const mvpSummary = useMemo(
     () => (battle.status === 'ongoing' ? null : computeBattleMvp(battle)),
@@ -538,6 +735,48 @@ export function BattleArena({
     setActiveSkillVfx(vfx);
     setSkillImpactReady(false);
     setChargingIds({ [anim.actorId]: chargeTs });
+    if (!vfx.actorIsMonster && vfx.isUltimate && vfx.actorJobId) {
+      triggerStageCamera('cutin_lock', vfx.direction);
+      triggerViewportShake('cutin_lock', vfx.direction, 0.34);
+
+      if (ultExitTimerRef.current) clearTimeout(ultExitTimerRef.current);
+      if (ultClearTimerRef.current) clearTimeout(ultClearTimerRef.current);
+      setUltCutInExiting(false);
+
+      const nowMs = Date.now();
+      const isContinuingChain =
+        ultChainStartedAtRef.current > 0 && nowMs - ultChainStartedAtRef.current < 2200;
+      if (!isContinuingChain) {
+        ultChainStartedAtRef.current = nowMs;
+      }
+      const chainStartMs = ultChainStartedAtRef.current;
+
+      setUltCutInEntries((prev) => {
+        const freshPrev = isContinuingChain
+          ? prev.filter((e) => e.vfx.actorId !== vfx.actorId && nowMs - e.addedAt < 2200)
+          : [];
+        return [...freshPrev.slice(-3), { vfx, impactReady: false, addedAt: nowMs }];
+      });
+
+      const myUltImpactTimer = setTimeout(() => {
+        ultImpactTimersRef.current.delete(myUltImpactTimer);
+        setUltCutInEntries((prev) =>
+          prev.map((e) => (e.vfx.id === vfx.id ? { ...e, impactReady: true } : e)),
+        );
+      }, vfx.impactDelayMs);
+      ultImpactTimersRef.current.add(myUltImpactTimer);
+
+      const elapsedSinceChainStart = Math.max(0, nowMs - chainStartMs);
+      const holdMs = Math.max(960, Math.min(1480, 2950 - elapsedSinceChainStart));
+      ultExitTimerRef.current = setTimeout(() => {
+        setUltCutInExiting(true);
+      }, holdMs);
+      ultClearTimerRef.current = setTimeout(() => {
+        ultChainStartedAtRef.current = 0;
+        setUltCutInEntries([]);
+        setUltCutInExiting(false);
+      }, holdMs + 290);
+    }
     sound.playSkillCharge({
       isUltimate: vfx.isUltimate || (vfx.actorIsMonster && vfx.isHeavy),
       isBoss: vfx.actorIsMonster,
@@ -604,13 +843,19 @@ export function BattleArena({
       // Target hit reactions (longer impact stagger for Heavy / Ultimate / Boss strikes)
       applyTargetHits(impactNow, vfx.isHeavy ? 110 : 50);
 
-      // Tiered smooth 60fps spring-damped stage camera punch / ground shake
-      if (anim.triggeredBreak || (anim.isUltimate && !vfx.isSupport)) {
+      // Tiered smooth 60fps spring-damped stage camera punch & whole-cockpit ultimate tremor
+      const heroUltCameraKind = getUltimateCameraKind(vfx.actorJobId);
+      if (!vfx.actorIsMonster && anim.isUltimate) {
+        triggerStageCamera(heroUltCameraKind, vfx.direction);
+        triggerViewportShake(heroUltCameraKind, vfx.direction, vfx.isSupport ? 0.34 : 0.46);
+      } else if (anim.triggeredBreak) {
         triggerStageCamera('ultimate', vfx.direction);
-      } else if (anim.isUltimate && vfx.isSupport) {
-        triggerStageCamera('bible', vfx.direction);
+        triggerViewportShake('break', vfx.direction, 0.32);
       } else if (vfx.actorIsMonster) {
         triggerStageCamera(vfx.isHeavy ? 'boss_heavy' : 'skill', 'left');
+        if (vfx.isHeavy) {
+          triggerViewportShake('boss_heavy', 'left', 0.3);
+        }
       } else if (!vfx.isSupport) {
         triggerStageCamera('skill', vfx.direction);
       }
@@ -636,12 +881,20 @@ export function BattleArena({
             skillPhaseTimersRef.current.delete(followTimer);
             applyTargetHits(Date.now(), isFinalHit ? 90 : 0);
             if (isFinalHit) {
-              triggerStageCamera(
-                vfx.actorIsMonster ? 'boss_heavy' : vfx.isUltimate ? 'ultimate' : 'skill',
-                vfx.direction,
-              );
+              const finalKind = vfx.actorIsMonster
+                ? 'boss_heavy'
+                : vfx.isUltimate
+                  ? heroUltCameraKind
+                  : 'skill';
+              triggerStageCamera(finalKind, vfx.direction);
+              if (vfx.isUltimate && !vfx.actorIsMonster) {
+                triggerViewportShake(heroUltCameraKind, vfx.direction, 0.42);
+              }
             } else {
               triggerStageCamera('multihit_tick', vfx.direction);
+              if (vfx.isUltimate && !vfx.actorIsMonster) {
+                triggerViewportShake('multihit_tick', vfx.direction, 0.32);
+              }
             }
           }, hitIdx * 95);
           skillPhaseTimersRef.current.add(followTimer);
@@ -867,6 +1120,51 @@ export function BattleArena({
     const pulseTs = heroClickPulses[unit.id] ?? 0;
     const isPulsing = pulseTs > 0;
 
+    // Hold-to-revive interactive & telemetry state for fallen teammates and channeling rescuers
+    const isFallenAlly =
+      !unit.alive && !unit.isMonster && unit.team === myTeam && unit.id !== myCombatantId;
+    const canHoldToRevive =
+      isFallenAlly &&
+      battle.status === 'ongoing' &&
+      !battle.paused &&
+      Boolean(me?.alive) &&
+      Boolean(onSetReviveTarget);
+    const reviveProgressMs = !unit.alive
+      ? (battle.reviveState?.progressMsByTargetId?.[unit.id] ?? 0)
+      : 0;
+    const revivePct = Math.max(0, Math.min(100, (reviveProgressMs / REVIVE_BASE_DURATION_MS) * 100));
+    const reviveHelperIds = !unit.alive ? (reviveHelpersByTarget.get(unit.id) ?? []) : [];
+    const reviveHelperCount = reviveHelperIds.length;
+    const lambReviveCount = !unit.alive
+      ? (battle.lambPets ?? []).filter(
+          (p) =>
+            p.skillId === 'revive_helper' &&
+            p.actionState === 'reviving' &&
+            p.targetCombatantId === unit.id,
+        ).length
+      : 0;
+    const effectiveReviveSpeed =
+      reviveHelperCount + lambReviveCount * REVIVE_LAMB_SPEED_MULTIPLIER;
+    const isBeingRevivedByMe = canHoldToRevive && myRevivingTargetId === unit.id;
+    const isRescuingAlly =
+      unit.alive &&
+      Boolean(
+        battle.reviveState?.activeRescuerToTarget?.[unit.id] ||
+          (isMe && localHoldingReviveTargetId),
+      );
+    const remainingReviveSec =
+      effectiveReviveSpeed > 0
+        ? Math.max(
+            0.1,
+            (REVIVE_BASE_DURATION_MS - reviveProgressMs) / (effectiveReviveSpeed * 1000),
+          )
+        : Math.max(0.1, (REVIVE_BASE_DURATION_MS - reviveProgressMs) / 1000);
+    const showReviveRing =
+      !unit.alive &&
+      !unit.isMonster &&
+      battle.status === 'ongoing' &&
+      (unit.team === myTeam || effectiveReviveSpeed > 0 || reviveProgressMs > 0);
+
     return (
       <div
         key={unit.id}
@@ -882,9 +1180,37 @@ export function BattleArena({
             setSelectedEnemyId(unit.id);
           }
         }}
+        onContextMenu={(e) => {
+          if (canHoldToRevive) e.preventDefault();
+        }}
+        onPointerDown={(e) => {
+          if (!canHoldToRevive) return;
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Pointer capture not supported or synthetic event
+          }
+          startReviveHold(unit.id);
+        }}
+        onPointerUp={() => {
+          if (holdingReviveTargetRef.current === unit.id) {
+            stopReviveHold();
+          }
+        }}
+        onPointerCancel={() => {
+          if (holdingReviveTargetRef.current === unit.id) {
+            stopReviveHold();
+          }
+        }}
+        onLostPointerCapture={() => {
+          if (holdingReviveTargetRef.current === unit.id) {
+            stopReviveHold();
+          }
+        }}
         style={staggerPx !== 0 ? { transform: `translateX(${staggerPx}px)` } : undefined}
         className={`group relative flex flex-col items-center select-none transition-opacity ${
-          unit.alive ? 'cursor-pointer' : ''
+          canHoldToRevive ? 'cursor-pointer touch-none' : unit.alive ? 'cursor-pointer' : ''
         }`}
       >
         {/* Floating Events directly above sprite (compact anchor in 3-4P grid so row 2 never overlaps row 1 HUD) */}
@@ -920,11 +1246,18 @@ export function BattleArena({
           </div>
         )}
 
-        {/* Active Word Speech Chip */}
-        {unit.lastCastWord && unit.alive && (
-          <div className="mb-1 px-2 py-0.5 max-w-[132px] truncate rounded bg-[#0d1220]/85 border border-[#e0b354]/45 text-[10px] font-bold text-[#fef08a] whitespace-nowrap shadow-md">
-            「{unit.lastCastWord}」
+        {/* Active Rescuer Channeling Tag OR Word Speech Chip */}
+        {isRescuingAlly ? (
+          <div className="mb-1 px-2 py-0.5 rounded bg-[#2d2008]/95 border border-[#facc15] text-[10px] font-bold text-[#fef08a] whitespace-nowrap shadow-[0_0_12px_rgba(250,204,21,0.55)] animate-pulse">
+            ✦ 救援詠唱中…
           </div>
+        ) : (
+          unit.lastCastWord &&
+          unit.alive && (
+            <div className="mb-1 px-2 py-0.5 max-w-[132px] truncate rounded bg-[#0d1220]/85 border border-[#e0b354]/45 text-[10px] font-bold text-[#fef08a] whitespace-nowrap shadow-md">
+              「{unit.lastCastWord}」
+            </div>
+          )
         )}
 
         {/* Pixel Sprite + HD-2D Backlit Pixel Glow + Click Wave Ripple + Guard / Holy City Aura */}
@@ -986,6 +1319,13 @@ export function BattleArena({
             <div className="absolute -inset-2 rounded-full border-2 border-dashed border-[#fb7185] pointer-events-none" />
           )}
 
+          {/* Active Revive Channeling Golden Aura on Rescuer */}
+          {isRescuingAlly && (
+            <div
+              aria-hidden="true"
+              className="absolute -inset-2.5 rounded-full border-2 border-[#facc15] bg-[#facc15]/16 shadow-[0_0_22px_rgba(250,204,21,0.55)] animate-pulse pointer-events-none"
+            />
+          )}
           {/* Low HP Danger Ring & Explicit Text Cue (<= 30% HP) */}
           {isLowHp && (
             <>
@@ -999,12 +1339,135 @@ export function BattleArena({
               </span>
             </>
           )}
-          {/* KO Fallen Label */}
-          {!unit.alive && (
-            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 px-2 py-0.5 rounded bg-[#11131a]/90 border border-[#64748b]/70 text-[10px] font-bold text-[#cbd5e1] whitespace-nowrap pointer-events-none">
-              倒地
-            </span>
-          )}
+          {/* KO Fallen Label OR Interactive Hold-to-Revive Circular Golden Progress Ring */}
+          {!unit.alive &&
+            (showReviveRing ? (
+              (() => {
+                const ringSize = total >= 3 ? 58 : 68;
+                const radius = total >= 3 ? 23 : 27;
+                const circumference = 2 * Math.PI * radius;
+                const dashOffset = circumference * (1 - revivePct / 100);
+                return (
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none">
+                    <div
+                      className={`relative flex items-center justify-center rounded-full transition-transform duration-150 ${
+                        isBeingRevivedByMe
+                          ? 'scale-110'
+                          : effectiveReviveSpeed > 0
+                            ? 'scale-105'
+                            : ''
+                      }`}
+                      style={{ width: ringSize, height: ringSize }}
+                    >
+                      <svg
+                        width={ringSize}
+                        height={ringSize}
+                        viewBox={`0 0 ${ringSize} ${ringSize}`}
+                        className="-rotate-90 drop-shadow-[0_0_12px_rgba(250,204,21,0.65)]"
+                      >
+                        <circle
+                          cx={ringSize / 2}
+                          cy={ringSize / 2}
+                          r={radius}
+                          fill="rgba(10, 14, 24, 0.82)"
+                          stroke={
+                            effectiveReviveSpeed > 0
+                              ? 'rgba(250, 204, 21, 0.28)'
+                              : 'rgba(148, 163, 184, 0.35)'
+                          }
+                          strokeWidth={4}
+                        />
+                        {revivePct > 0 && (
+                          <circle
+                            cx={ringSize / 2}
+                            cy={ringSize / 2}
+                            r={radius}
+                            fill="none"
+                            stroke={effectiveReviveSpeed > 0 ? '#facc15' : '#f59e0b'}
+                            strokeWidth={4.5}
+                            strokeLinecap="round"
+                            strokeDasharray={circumference}
+                            strokeDashoffset={dashOffset}
+                            className="transition-[stroke-dashoffset] duration-200"
+                          />
+                        )}
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center leading-none">
+                        {effectiveReviveSpeed > 0 ? (
+                          <>
+                            <span className="font-mono tabular-nums text-xs sm:text-[13px] font-black text-[#fef08a]">
+                              {remainingReviveSec.toFixed(1)}s
+                            </span>
+                            <span className="mt-0.5 text-[9px] font-black text-[#34d399]">
+                              {lambReviveCount > 0 && reviveHelperCount === 0
+                                ? `小羊 ×${effectiveReviveSpeed.toFixed(1)}`
+                                : lambReviveCount > 0
+                                  ? `${reviveHelperCount}人+羊 ×${effectiveReviveSpeed.toFixed(1)}`
+                                  : reviveHelperCount >= 2
+                                    ? `${reviveHelperCount}人 ×${reviveHelperCount}`
+                                    : '復活中'}
+                            </span>
+                          </>
+                        ) : reviveProgressMs > 0 ? (
+                          <>
+                            <span className="font-mono tabular-nums text-[11px] font-black text-[#fbbf24]">
+                              {Math.round(revivePct)}%
+                            </span>
+                            <span className="mt-0.5 text-[8px] font-bold text-[#cbd5e1]">
+                              {canHoldToRevive ? '長按續救' : '衰減中'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Heart className="w-3.5 h-3.5 text-[#facc15] mb-0.5 animate-pulse" />
+                            <span className="text-[9px] font-black text-[#fef08a]">
+                              {canHoldToRevive ? '長按復活' : '倒地'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Action / Status Prompt Ribbon directly beneath ring */}
+                    <span
+                      className={`mt-1 px-1.5 py-0.5 rounded border text-[9px] font-bold whitespace-nowrap shadow-md ${
+                        isBeingRevivedByMe
+                          ? 'bg-[#36260a]/95 border-[#facc15] text-[#fef08a]'
+                          : canHoldToRevive && effectiveReviveSpeed > 0
+                            ? 'bg-[#0c2d25]/95 border-[#34d399] text-[#a7f3d0] animate-pulse'
+                            : canHoldToRevive
+                              ? 'bg-[#2a1f0b]/95 border-[#e0b354] text-[#fde68a] animate-pulse'
+                              : isMe && hasOtherLivingTeammates
+                                ? 'bg-[#121828]/95 border-[#64748b] text-[#cbd5e1]'
+                                : 'bg-[#11131a]/90 border-[#64748b]/70 text-[#cbd5e1]'
+                      }`}
+                    >
+                      {isBeingRevivedByMe
+                        ? effectiveReviveSpeed > 1
+                          ? `協力按住中 ×${Number.isInteger(effectiveReviveSpeed) ? effectiveReviveSpeed : effectiveReviveSpeed.toFixed(1)}`
+                          : '按住救援中…'
+                        : canHoldToRevive && effectiveReviveSpeed > 0
+                          ? `長按加速 ×${Number.isInteger(effectiveReviveSpeed + 1) ? effectiveReviveSpeed + 1 : (effectiveReviveSpeed + 1).toFixed(1)}`
+                          : canHoldToRevive
+                            ? '長按 8 秒復活'
+                            : isMe && (hasOtherLivingTeammates || lambReviveCount > 0)
+                              ? effectiveReviveSpeed > 0
+                                ? lambReviveCount > 0 && reviveHelperCount === 0
+                                  ? '小羊救援中 (0.5×)'
+                                  : `救援中 (${reviveHelperCount}人${lambReviveCount > 0 ? '+小羊' : ''})`
+                                : '等待隊友長按復活'
+                              : reviveHelperCount > 0
+                                ? `敵方復活中 (${reviveHelperCount}人)`
+                                : '倒地'}
+                    </span>
+                  </div>
+                );
+              })()
+            ) : (
+              <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 px-2 py-0.5 rounded bg-[#11131a]/90 border border-[#64748b]/70 text-[10px] font-bold text-[#cbd5e1] whitespace-nowrap pointer-events-none">
+                倒地
+              </span>
+            ))}
 
           {/* Local Hit / Guard / Debris Reaction VFX */}
           {hitReaction && (
@@ -1498,6 +1961,183 @@ export function BattleArena({
             {renderWeaknesses(boss, 'sm')}
           </div>
         </div>
+
+        {/* Boss Signature Mechanic Telemetry Strip (Stage 1 古木再生 / Stage 2 龍息蓄力 / Stage 3 星界律法 & 20s 吞噬) */}
+        {(() => {
+          const mech = battle.bossMechanic;
+          if (!mech) return null;
+
+          // Stage 1 Phase 2: 古木再生
+          if (battle.stageId === 'ancient_forest' && battle.bossPhase === 2) {
+            const chanMs = mech.regenChannelMs ?? 0;
+            const chanMax = mech.regenChannelMaxMs || 8_000;
+            if (chanMs > 0) {
+              const pct = Math.max(0, Math.min(100, (chanMs / chanMax) * 100));
+              return (
+                <div className="flex items-center gap-2 px-2 py-1 rounded border border-[#34d399]/75 bg-[#09241b]/90 text-[10px] sm:text-[11px]">
+                  <Sprout className="w-3.5 h-3.5 text-[#34d399] shrink-0 animate-pulse" />
+                  <span className="font-bold text-[#a7f3d0] whitespace-nowrap">
+                    古木再生詠唱中
+                  </span>
+                  <span className="text-[#6ee7b7] hidden sm:inline truncate">
+                    持續回血 · 擊破護盾可中斷
+                  </span>
+                  <div className="flex-1 h-1.5 rounded-full bg-[#04150f] border border-[#34d399]/40 overflow-hidden min-w-[44px]">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#10b981] to-[#6ee7b7] transition-all duration-200"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="font-mono tabular-nums font-bold text-[#a7f3d0] shrink-0">
+                    {(chanMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+              );
+            }
+            const cdMs = mech.regenCooldownMs ?? 0;
+            if (cdMs > 0) {
+              return (
+                <div className="flex items-center justify-between gap-2 px-2 py-0.5 rounded border border-[#1f4d3d]/60 bg-[#0b1b17]/70 text-[10px] text-[#6ee7b7]">
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <Sprout className="w-3 h-3 shrink-0" />
+                    二階特性：古木再生（破防可中斷回血）
+                  </span>
+                  <span className="font-mono tabular-nums shrink-0 text-[#a7f3d0]">
+                    {boss.isBroken ? '暈眩暫停' : `下次詠唱 ${Math.ceil(cdMs / 1000)}s`}
+                  </span>
+                </div>
+              );
+            }
+          }
+
+          // Stage 2: 焚城龍息蓄力
+          if (battle.stageId === 'ember_ruins' && (mech.breathChargeMs ?? 0) > 0) {
+            const chargeMs = mech.breathChargeMs ?? 0;
+            const chargeMax = mech.breathChargeMaxMs || 14_000;
+            const pct = Math.max(0, Math.min(100, (chargeMs / chargeMax) * 100));
+            return (
+              <div className="flex items-center gap-2 px-2 py-1 rounded border border-[#f97316]/85 bg-[#33100b]/95 text-[10px] sm:text-[11px] shadow-[0_0_14px_rgba(249,115,22,0.35)]">
+                <Flame className="w-3.5 h-3.5 text-[#fb923c] shrink-0 animate-pulse" />
+                <span className="font-black text-[#fed7aa] whitespace-nowrap">
+                  焚城龍息蓄力中!
+                </span>
+                <span className="text-[#fdba74] hidden sm:inline truncate">
+                  倒數結束前破盾可打斷並觸發反噬重傷
+                </span>
+                <div className="flex-1 h-1.5 rounded-full bg-[#1a0705] border border-[#f97316]/50 overflow-hidden min-w-[44px]">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#dc2626] via-[#f97316] to-[#fde047] transition-all duration-200"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="font-mono tabular-nums font-black text-[#fef08a] shrink-0">
+                  {(chargeMs / 1000).toFixed(1)}s
+                </span>
+              </div>
+            );
+          }
+
+          // Stage 3 Phase 1: 星界律法
+          if (battle.stageId === 'astral_sanctum' && battle.bossPhase === 1 && mech.activeDecree) {
+            const remMs = mech.decreeRemainingMs ?? 0;
+            const maxMs = mech.decreeMaxMs || 18_000;
+            const pct = Math.max(0, Math.min(100, (remMs / maxMs) * 100));
+            const isSilence = mech.activeDecree === 'silence_symbol';
+            const isBible = mech.activeDecree === 'bible_trial';
+            const title = isBible
+              ? '聖言試煉'
+              : isSilence
+                ? mech.silencedSymbol
+                  ? `失語靜默「${mech.silencedSymbol}」`
+                  : '失語靜默（已破除）'
+                : '長言之律';
+            const ruleText = isBible
+              ? '僅聖經詞有效（+55%・破盾 +1・全隊回血），非聖經詞 0 傷害'
+              : isSilence
+                ? mech.silencedSymbol
+                  ? `封鎖「${mech.silencedSymbol}」· 避開出詞 +1 能或破盾解除`
+                  : '星界結界已粉碎！'
+                : '3字以上 +45% 傷害・破盾 +1（2字詞 -20%）';
+
+            return (
+              <div
+                className={`flex items-center gap-2 px-2 py-1 rounded border text-[10px] sm:text-[11px] ${
+                  isBible
+                    ? 'border-[#facc15]/70 bg-[#271f0b]/90'
+                    : isSilence
+                      ? 'border-[#a855f7]/75 bg-[#201033]/90'
+                      : 'border-[#38bdf8]/70 bg-[#0d1f33]/90'
+                }`}
+              >
+                {isBible ? (
+                  <Sparkles className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
+                ) : (
+                  <Scale className="w-3.5 h-3.5 text-[#c084fc] shrink-0" />
+                )}
+                <span className="font-bold text-[#f3efe6] whitespace-nowrap">
+                  星界律法 · {title}
+                </span>
+                <span className="text-[#cbd5e1] hidden sm:inline truncate">{ruleText}</span>
+                <div className="flex-1 h-1.5 rounded-full bg-[#090d16] border border-[#3a4663]/60 overflow-hidden min-w-[40px]">
+                  <div
+                    className={`h-full transition-all duration-200 ${
+                      isBible
+                        ? 'bg-[#facc15]'
+                        : isSilence
+                          ? 'bg-[#a855f7]'
+                          : 'bg-[#38bdf8]'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="font-mono tabular-nums font-bold text-[#e2e8f0] shrink-0">
+                  {(remMs / 1000).toFixed(1)}s
+                </span>
+              </div>
+            );
+          }
+
+          // Stage 3 Phase 2: 每 20 秒吸收玩家一個注音
+          if (battle.stageId === 'astral_sanctum' && battle.bossPhase === 2) {
+            const cdMs = mech.absorbCooldownMs ?? 20_000;
+            const intervalMs = mech.absorbIntervalMs || 20_000;
+            const pct = Math.max(0, Math.min(100, ((intervalMs - cdMs) / intervalMs) * 100));
+            const urgent = !boss.isBroken && cdMs <= 5_000;
+            return (
+              <div
+                className={`flex items-center gap-2 px-2 py-1 rounded border text-[10px] sm:text-[11px] ${
+                  urgent
+                    ? 'border-[#fb7185]/85 bg-[#311024]/95'
+                    : 'border-[#a855f7]/70 bg-[#1d1030]/90'
+                }`}
+              >
+                <AlertTriangle
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    urgent ? 'text-[#fb7185] animate-pulse' : 'text-[#c084fc]'
+                  }`}
+                />
+                <span className="font-bold text-[#f5d0fe] whitespace-nowrap">
+                  星界吞噬（每 20s 吸收 1 注音）
+                </span>
+                <div className="flex-1 h-1.5 rounded-full bg-[#0b0714] border border-[#a855f7]/45 overflow-hidden min-w-[44px]">
+                  <div
+                    className={`h-full transition-all duration-200 ${
+                      urgent
+                        ? 'bg-gradient-to-r from-[#a855f7] to-[#fb7185]'
+                        : 'bg-gradient-to-r from-[#7c3aed] to-[#c084fc]'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="font-mono tabular-nums font-bold text-[#fae8ff] shrink-0">
+                  {boss.isBroken ? '暈眩暫停' : `${(cdMs / 1000).toFixed(1)}s`}
+                </span>
+              </div>
+            );
+          }
+
+          return null;
+        })()}
       </div>
     );
   };
@@ -1574,6 +2214,16 @@ export function BattleArena({
           {battle.bossPhase === 2 && !boss.isBroken && (
             <div className="absolute -inset-5 rounded-full bg-radial from-[#e11d48]/35 via-[#f97316]/15 to-transparent blur-md pointer-events-none" />
           )}
+          {battle.stageId === 'ancient_forest' &&
+            (battle.bossMechanic?.regenChannelMs ?? 0) > 0 &&
+            !boss.isBroken && (
+              <div className="absolute -inset-6 rounded-full bg-radial from-[#34d399]/35 via-[#10b981]/15 to-transparent blur-md animate-pulse pointer-events-none" />
+            )}
+          {battle.stageId === 'ember_ruins' &&
+            (battle.bossMechanic?.breathChargeMs ?? 0) > 0 &&
+            !boss.isBroken && (
+              <div className="absolute -inset-6 rounded-full bg-radial from-[#f97316]/45 via-[#dc2626]/22 to-transparent blur-md animate-pulse pointer-events-none" />
+            )}
           {boss.atb >= 82 && !boss.isBroken && (
             <div className="absolute -inset-3 rounded-full border-2 border-[#fb7185]/70 animate-ping pointer-events-none opacity-40" />
           )}
@@ -1676,7 +2326,7 @@ export function BattleArena({
   };
 
   return (
-    <div className="battle-cockpit-shell flex flex-col bg-[#0d1018] text-[#f3efe6]">
+    <div className="battle-cockpit-shell overflow-x-hidden flex flex-col bg-[#0d1018] text-[#f3efe6]">
       {/* SLIM TOP BAR: Stage / Live Countdown Timer / Audio + Pause + Exit */}
       <header className="shrink-0 z-30 border-b border-[#e0b354]/20 bg-[#0d1018]/95 backdrop-blur-md">
         <div className="max-w-[1380px] mx-auto px-2 sm:px-4 py-1 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-3">
@@ -1821,7 +2471,10 @@ export function BattleArena({
       )}
 
       {/* RESPONSIVE SINGLE-VIEWPORT / MOBILE-FRIENDLY MAIN COCKPIT */}
-      <main className="flex-1 min-h-0 max-w-[1380px] w-full mx-auto px-2 sm:px-3 py-1 sm:py-1.5 flex flex-col gap-1.5 sm:gap-2">
+      <main
+        ref={cockpitMainRef}
+        className="flex-1 min-h-0 max-w-[1380px] w-full mx-auto px-2 sm:px-3 py-1 sm:py-1.5 flex flex-col gap-1.5 sm:gap-2 will-change-transform origin-center"
+      >
         {/* DYNAMIC HD-2D DIORAMA BATTLE STAGE (never remounts; inner cameraRigRef smoothly shakes & micro-zooms at 60fps!) */}
         <section
           ref={stageSectionRef}
@@ -1923,9 +2576,132 @@ export function BattleArena({
               {leftSide.map((unit, idx) => renderHeroOnStage(unit, idx, leftSide.length, 'right'))}
             </div>
 
-            {/* Center Open Clash Airspace (where projectiles & beams fly across!) */}
-            <div className="hidden lg:flex flex-col items-center justify-center self-center opacity-50 pointer-events-none">
-              <div className="w-16 h-px bg-gradient-to-r from-transparent via-[#e0b354]/45 to-transparent" />
+            {/* Center Open Clash Airspace + Rescued Lamb Pet Companions on Diorama Floor */}
+            <div className="relative flex flex-col items-center justify-end self-end flex-1 min-w-0">
+              {battle.mode !== 'pvp' && (battle.lambPets?.length ?? 0) > 0 ? (
+                <div className="flex flex-wrap items-end justify-center gap-1.5 sm:gap-3 pb-1 z-20">
+                  {(battle.lambPets ?? []).map((pet) => {
+                    const lambDef = LOST_LAMB_DEFS[pet.lambId];
+                    const skillDef = LAMB_SKILLS[pet.skillId];
+                    const nowTs = Date.now();
+                    const showSpeech = Boolean(
+                      pet.speechText && (pet.speechExpiresAt ?? 0) > nowTs,
+                    );
+                    const canPat =
+                      Boolean(onPatLamb) &&
+                      battle.status === 'ongoing' &&
+                      !battle.paused &&
+                      Boolean(me?.alive) &&
+                      (pet.patReadyAt ?? 0) <= nowTs;
+                    const cdPct =
+                      pet.maxCooldownMs > 0
+                        ? Math.max(
+                            0,
+                            Math.min(100, ((pet.maxCooldownMs - pet.cooldownMs) / pet.maxCooldownMs) * 100),
+                          )
+                        : 100;
+                    const petSize = stageHeight >= 300 ? 44 : 34;
+
+                    const motionClass =
+                      pet.actionState === 'charging_boss'
+                        ? 'translate-x-12 sm:translate-x-24 -translate-y-2 scale-110'
+                        : pet.actionState === 'running_to_ally'
+                          ? '-translate-x-5 sm:-translate-x-10 -translate-y-1.5 scale-105'
+                          : pet.actionState === 'reviving'
+                            ? '-translate-x-6 sm:-translate-x-12 -translate-y-1 scale-105'
+                            : pet.actionState === 'cheering'
+                              ? '-translate-y-3 scale-110'
+                              : '';
+
+                    return (
+                      <button
+                        key={pet.id}
+                        type="button"
+                        disabled={!canPat}
+                        onClick={() => {
+                          if (!canPat || !onPatLamb) return;
+                          sound.playLambRescue();
+                          onPatLamb(pet.id);
+                        }}
+                        title={
+                          canPat
+                            ? `點擊摸摸「${pet.name}」獲得 +1 能量！（裝備：${skillDef.name}）`
+                            : `${pet.name} · ${skillDef.name}（${skillDef.shortTag}）`
+                        }
+                        className={`group relative flex flex-col items-center select-none transition-transform duration-500 ease-out min-w-[44px] min-h-[44px] ${motionClass} ${
+                          canPat ? 'cursor-pointer hover:scale-110 active:scale-95' : 'cursor-default'
+                        }`}
+                      >
+                        {/* Lamb Speech Bubble or Pat-Me Heart Prompt */}
+                        {showSpeech ? (
+                          <div
+                            className="mb-0.5 px-1.5 py-0.5 rounded bg-[#141928]/95 border text-[9px] sm:text-[10px] font-bold text-[#fef08a] whitespace-nowrap shadow-md max-w-[140px] truncate"
+                            style={{ borderColor: `${skillDef.accentHex}b3` }}
+                          >
+                            {pet.speechText}
+                          </div>
+                        ) : canPat ? (
+                          <div className="mb-0.5 px-1.5 py-0.5 rounded bg-[#3b1222]/95 border border-[#fb7185] text-[9px] font-black text-[#fecdd3] whitespace-nowrap shadow-[0_0_12px_rgba(251,113,133,0.5)] animate-bounce">
+                            ♥ 摸摸 +1能
+                          </div>
+                        ) : null}
+
+                        {/* Active Skill Aura + Pixel Sprite */}
+                        <div className="relative flex flex-col items-center">
+                          {(pet.actionState !== 'idle' || canPat) && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -inset-1.5 rounded-full blur-sm opacity-75 animate-pulse"
+                              style={{
+                                background: `radial-gradient(circle, ${canPat ? '#fb7185' : skillDef.accentHex}70 0%, transparent 72%)`,
+                              }}
+                            />
+                          )}
+                          <div
+                            className="relative"
+                            style={{
+                              transform:
+                                pet.actionState === 'charging_boss' ? 'scaleX(-1)' : undefined,
+                            }}
+                          >
+                            <LostLambPixelSprite stageId={pet.lambId} rescued={true} size={petSize} />
+                          </div>
+                          <div className="-mt-1.5 w-8 h-2 rounded-full bg-black/60 blur-[1.5px]" />
+                        </div>
+
+                        {/* Compact Name + Skill Cooldown Bar */}
+                        <div className="mt-0.5 px-1.5 py-0.5 rounded bg-[#0c101b]/82 border border-[#2c354c]/85 backdrop-blur-sm min-w-[54px] text-center">
+                          <div className="flex items-center justify-center gap-1 text-[9px] leading-none">
+                            <span
+                              className="font-bold"
+                              style={{ color: lambDef.accentHex }}
+                            >
+                              {pet.name}
+                            </span>
+                            <span className="text-[8px] text-[#cbd5e1] hidden sm:inline truncate max-w-[52px]">
+                              {pet.actionState === 'reviving' ? '急救中' : skillDef.shortTag}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 h-1 rounded-full bg-[#182032] overflow-hidden">
+                            <div
+                              className="h-full transition-all duration-200"
+                              style={{
+                                width: `${pet.actionState === 'reviving' ? 100 : cdPct}%`,
+                                backgroundColor:
+                                  pet.actionState === 'reviving' ? '#facc15' : skillDef.accentHex,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="hidden lg:flex flex-col items-center justify-center self-center opacity-50 pointer-events-none mb-12">
+                  <div className="w-16 h-px bg-gradient-to-r from-transparent via-[#e0b354]/45 to-transparent" />
+                </div>
+              )}
             </div>
 
             {/* Right Formation: Giant Single Boss OR PvP Blue Team */}
@@ -2059,8 +2835,18 @@ export function BattleArena({
               dictSettings={battle.dictSettings}
               usedWords={battle.usedWords}
               targetWeaknesses={battle.mode === 'pvp' ? [] : (activeTarget?.weaknesses ?? [])}
-              disabled={battle.status !== 'ongoing' || battle.paused || !me || !me.alive}
+              bossMechanic={battle.mode === 'pvp' ? undefined : battle.bossMechanic}
+              myCombatantId={myCombatantId}
+              disabled={
+                battle.status !== 'ongoing' ||
+                battle.paused ||
+                !me ||
+                !me.alive ||
+                Boolean(myRevivingTargetName)
+              }
               paused={battle.paused && battle.status === 'ongoing'}
+              revivingTargetName={myRevivingTargetName}
+              lambHint={myLambHint}
               lastUnlocked={myLastUnlocked}
               wordFeedback={wordFeedback}
               submittingWord={submittingWord}
@@ -2171,6 +2957,7 @@ export function BattleArena({
                   battle.status === 'ongoing' &&
                   !battle.paused &&
                   Boolean(me?.alive) &&
+                  !myRevivingTargetName &&
                   (me?.energy ?? 0) >= skill.energyCost;
                 const pct = Math.min(100, ((me?.energy ?? 0) / skill.energyCost) * 100);
                 const isUlt = skill.energyCost >= 8;
@@ -2178,15 +2965,15 @@ export function BattleArena({
                 const fullDesc =
                   battle.mode === 'pvp'
                     ? skill.id === 'cleric_aegis'
-                      ? '消耗 8 能量為全隊回復 HP，並展開 5 秒無敵聖光護盾（競技平衡）。'
+                      ? '全隊回血＋3.5 秒無敵護盾（競技）。'
                       : skill.id === 'hunter_snare'
-                        ? '消耗 5 能量狙擊破盾 2 層，並奪取目標 2 點能量（競技平衡）！'
+                        ? '狙擊破盾 2 層，奪取目標 2 點能量！'
                         : skill.id === 'thief_pilfer'
-                          ? '消耗 5 能量削盾 2 層、賦予 15 秒降攻與 12 秒劇毒，並奪取目標 1 點能量！'
+                          ? '破盾 2 層＋降攻劇毒，奪取 1 點能量！'
                           : skill.id === 'scholar_haste'
-                            ? '消耗 5 能量替全隊賦予 15 秒攻擊提升，期間長詞／成語／聖經額外 +1 能量。'
+                            ? '全隊 15 秒增傷，長詞／成語／聖經 +1 能。'
                             : skill.id === 'scholar_analyze'
-                              ? '消耗 3 能量施放魔彈破盾 2 層，並賦予目標 12 秒破防（承受傷害 +20%）！'
+                              ? '魔彈破盾 2 層，賦予 12 秒破防（承傷 +20%）。'
                               : skill.description
                     : skill.description;
                 return (
@@ -2194,7 +2981,7 @@ export function BattleArena({
                     key={skill.id}
                     type="button"
                     disabled={!canCast}
-                    title={`${skill.name}（消耗 ${skill.energyCost} 能量）：${fullDesc}`}
+                    title={`${skill.name}（${skill.energyCost}能）：${fullDesc}`}
                     onClick={() => {
                       if (!canCast) return;
                       onCastSkill({
@@ -2495,6 +3282,8 @@ export function BattleArena({
           </div>
         </div>
       )}
+      {/* FULLSCREEN HD-2D 6-JOB ULTIMATE PIXEL-SILHOUETTE CUT-IN OVERLAY (Solo / Multi-Chain Split / PvP Clash) */}
+      <UltimateCutInOverlay entries={ultCutInEntries} exiting={ultCutInExiting} />
     </div>
   );
 }

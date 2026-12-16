@@ -1,3 +1,10 @@
+import {
+  DEFAULT_LAMB_SKILL_BY_STAGE,
+  LAMB_STAGE_ORDER,
+  isValidLambSkillId,
+} from '../shared/lambPets.ts';
+import type { EquippedLambPet, LambSkillId, StageId } from '../shared/types.ts';
+
 const NICKNAME_KEY = 'zhuyin_travelers_nickname_v1';
 const PLAYER_ID_KEY = 'zhuyin_travelers_player_id_v1';
 
@@ -34,42 +41,97 @@ export function getOrCreatePlayerId(): string {
 const RESCUED_LAMBS_KEY = 'zhuyin_travelers_rescued_lambs_v1';
 
 export interface RescuedLambProgress {
-  rescuedStageIds: string[];
+  rescuedStageIds: StageId[];
   totalRescues: number;
+  equippedSkills: Partial<Record<StageId, LambSkillId>>;
 }
 
-export function loadRescuedLambs(): RescuedLambProgress {
-  try {
-    const raw = localStorage.getItem(RESCUED_LAMBS_KEY);
-    if (!raw) return { rescuedStageIds: [], totalRescues: 0 };
-    const parsed = JSON.parse(raw) as Partial<RescuedLambProgress>;
-    const rescuedStageIds = Array.isArray(parsed.rescuedStageIds)
-      ? parsed.rescuedStageIds.filter((id): id is string => typeof id === 'string')
-      : [];
-    const totalRescues =
-      typeof parsed.totalRescues === 'number' && Number.isFinite(parsed.totalRescues)
-        ? Math.max(rescuedStageIds.length, Math.floor(parsed.totalRescues))
-        : rescuedStageIds.length;
-    return { rescuedStageIds, totalRescues };
-  } catch {
-    return { rescuedStageIds: [], totalRescues: 0 };
-  }
+function isStageId(val: unknown): val is StageId {
+  return val === 'ancient_forest' || val === 'ember_ruins' || val === 'astral_sanctum';
 }
 
-export function recordRescuedLamb(stageId: string): RescuedLambProgress {
-  const current = loadRescuedLambs();
-  const rescuedStageIds = current.rescuedStageIds.includes(stageId)
-    ? current.rescuedStageIds
-    : [...current.rescuedStageIds, stageId];
-  const next: RescuedLambProgress = {
-    rescuedStageIds,
-    totalRescues: current.totalRescues + 1,
-  };
+function saveRescuedLambs(next: RescuedLambProgress): void {
   try {
     localStorage.setItem(RESCUED_LAMBS_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function loadRescuedLambs(): RescuedLambProgress {
+  try {
+    const raw = localStorage.getItem(RESCUED_LAMBS_KEY);
+    if (!raw) return { rescuedStageIds: [], totalRescues: 0, equippedSkills: {} };
+    const parsed = JSON.parse(raw) as Partial<RescuedLambProgress>;
+    const rescuedStageIds = Array.isArray(parsed.rescuedStageIds)
+      ? parsed.rescuedStageIds.filter(isStageId)
+      : [];
+    const totalRescues =
+      typeof parsed.totalRescues === 'number' && Number.isFinite(parsed.totalRescues)
+        ? Math.max(rescuedStageIds.length, Math.floor(parsed.totalRescues))
+        : rescuedStageIds.length;
+    const rawEquipped =
+      parsed.equippedSkills && typeof parsed.equippedSkills === 'object'
+        ? parsed.equippedSkills
+        : {};
+    const equippedSkills: Partial<Record<StageId, LambSkillId>> = {};
+    for (const st of LAMB_STAGE_ORDER) {
+      const candidate = (rawEquipped as Record<string, unknown>)[st];
+      if (isValidLambSkillId(candidate)) {
+        equippedSkills[st] = candidate;
+      } else if (rescuedStageIds.includes(st)) {
+        equippedSkills[st] = DEFAULT_LAMB_SKILL_BY_STAGE[st];
+      }
+    }
+    return { rescuedStageIds, totalRescues, equippedSkills };
+  } catch {
+    return { rescuedStageIds: [], totalRescues: 0, equippedSkills: {} };
+  }
+}
+
+export function recordRescuedLamb(stageId: StageId): RescuedLambProgress {
+  const current = loadRescuedLambs();
+  const rescuedStageIds = current.rescuedStageIds.includes(stageId)
+    ? current.rescuedStageIds
+    : [...current.rescuedStageIds, stageId];
+  const equippedSkills: Partial<Record<StageId, LambSkillId>> = {
+    ...current.equippedSkills,
+    ...(current.equippedSkills[stageId]
+      ? {}
+      : { [stageId]: DEFAULT_LAMB_SKILL_BY_STAGE[stageId] }),
+  };
+  const next: RescuedLambProgress = {
+    rescuedStageIds,
+    totalRescues: current.totalRescues + 1,
+    equippedSkills,
+  };
+  saveRescuedLambs(next);
   return next;
 }
 
+export function setLambEquippedSkill(
+  stageId: StageId,
+  skillId: LambSkillId,
+): RescuedLambProgress {
+  const current = loadRescuedLambs();
+  const next: RescuedLambProgress = {
+    ...current,
+    equippedSkills: {
+      ...current.equippedSkills,
+      [stageId]: skillId,
+    },
+  };
+  saveRescuedLambs(next);
+  return next;
+}
+
+export function getEquippedLambPets(progress?: RescuedLambProgress): EquippedLambPet[] {
+  const p = progress ?? loadRescuedLambs();
+  const pets: EquippedLambPet[] = [];
+  for (const st of LAMB_STAGE_ORDER) {
+    if (!p.rescuedStageIds.includes(st)) continue;
+    const skillId = p.equippedSkills[st] ?? DEFAULT_LAMB_SKILL_BY_STAGE[st];
+    pets.push({ lambId: st, skillId });
+  }
+  return pets;
+}

@@ -5,11 +5,16 @@ import {
   advanceBattleTick,
   castHeroSkill,
   createInitialBattleState,
+  getEffectivePoolForVerification,
+  isRevivingTeammate,
+  patLambPet,
   pickBotSkillToCast,
   pickBotWordToSubmit,
   redrawPersonalPool,
   sanitizeBattleForPlayer,
+  setReviveTarget,
   submitHeroWord,
+  syncBotReviveChannels,
   toggleBattlePause,
 } from '../shared/battleEngine.ts';
 import { getNextStage } from '../shared/jobs.ts';
@@ -24,6 +29,7 @@ import type {
   WordSubmitFeedback,
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
+import { getEquippedLambPets } from '../utils/storage.ts';
 import { verifyWordWithFallback } from '../utils/wordApiClient.ts';
 
 const PEER_PREFIX = 'zhuyinbattle-p2p-';
@@ -62,7 +68,9 @@ type GuestToHostMsg =
     }
   | { type: 'p2p:cast_skill'; playerId: string; skillId: string; targetId?: string }
   | { type: 'p2p:redraw_pool'; playerId: string }
-  | { type: 'p2p:toggle_pause'; playerId: string };
+  | { type: 'p2p:toggle_pause'; playerId: string }
+  | { type: 'p2p:set_revive'; playerId: string; targetId: string | null }
+  | { type: 'p2p:pat_lamb'; playerId: string; petId: string };
 
 type HostToGuestMsg =
   | { type: 'p2p:room'; room: GameRoom }
@@ -147,6 +155,8 @@ export interface PeerMultiplayerEngine {
   redrawPool: () => void;
   submitWord: (word: string, targetId?: string) => void;
   castSkill: (params: { skillId: string; targetId?: string }) => void;
+  setReviveTarget: (targetId: string | null) => void;
+  patLamb: (petId: string) => void;
 }
 
 export function usePeerMultiplayer(
@@ -444,6 +454,20 @@ export function usePeerMultiplayer(
         broadcastBattle(nextBattle, curRoom);
         return;
       }
+      if (msg.type === 'p2p:set_revive') {
+        const nextBattle = setReviveTarget(curBattle, actorSlot.id, msg.targetId);
+        if (nextBattle !== curBattle) {
+          broadcastBattle(nextBattle, curRoom);
+        }
+        return;
+      }
+      if (msg.type === 'p2p:pat_lamb') {
+        const nextBattle = patLambPet(curBattle, actorSlot.id, msg.petId);
+        if (nextBattle !== curBattle) {
+          broadcastBattle(nextBattle, curRoom);
+        }
+        return;
+      }
       if (msg.type === 'p2p:cast_skill') {
         const nextBattle = castHeroSkill(curBattle, {
           actorId: actorSlot.id,
@@ -506,8 +530,10 @@ export function usePeerMultiplayer(
       const tickNow = Date.now();
 
       if (next.status === 'ongoing') {
+        next = syncBotReviveChannels(next);
         for (const c of next.combatants) {
           if (!c.isBot || c.isMonster || !c.alive) continue;
+          if (isRevivingTeammate(next, c.id)) continue;
           const sched = botSchedulesRef.current[c.id] ?? {
             nextWordAt: tickNow + 1800,
             nextSkillAt: tickNow + 2600,
@@ -624,10 +650,19 @@ export function usePeerMultiplayer(
             if (cur.status === 'lobby') {
               broadcastRoom({ ...cur, slots: cur.slots.filter((s) => s.playerId !== pid) });
             } else {
-              broadcastRoom({
+              const nextRoom: GameRoom = {
                 ...cur,
                 slots: cur.slots.map((s) => (s.playerId === pid ? { ...s, connected: false } : s)),
-              });
+              };
+              broadcastRoom(nextRoom);
+              const departedSlot = cur.slots.find((s) => s.playerId === pid);
+              const curBattle = battleRef.current;
+              if (departedSlot && curBattle && curBattle.status === 'ongoing') {
+                const cleared = setReviveTarget(curBattle, departedSlot.id, null);
+                if (cleared !== curBattle) {
+                  broadcastBattle(cleared, nextRoom);
+                }
+              }
             }
           });
         });
@@ -950,6 +985,7 @@ export function usePeerMultiplayer(
         stageId: nextStage,
         dictSettings: startedRoom.dictSettings,
         slots: startedRoom.slots,
+        lambPets: startedRoom.mode === 'coop' ? getEquippedLambPets() : undefined,
       });
       setWordFeedback(null);
       broadcastRoom(startedRoom);
@@ -1029,6 +1065,44 @@ export function usePeerMultiplayer(
     [playerId, sendGuest, broadcastRoom, broadcastBattle],
   );
 
+  const setReviveChannel = useCallback(
+    (targetId: string | null) => {
+      if (roleRef.current === 'guest') {
+        sendGuest({ type: 'p2p:set_revive', playerId, targetId });
+        return;
+      }
+      const cur = roomRef.current;
+      const curB = battleRef.current;
+      if (!cur || !curB || curB.status !== 'ongoing' || curB.paused) return;
+      const mySlot = cur.slots.find((s) => s.playerId === playerId);
+      if (!mySlot) return;
+      const next = setReviveTarget(curB, mySlot.id, targetId);
+      if (next !== curB) {
+        broadcastBattle(next, cur);
+      }
+    },
+    [playerId, sendGuest, broadcastBattle],
+  );
+
+  const patLamb = useCallback(
+    (petId: string) => {
+      if (roleRef.current === 'guest') {
+        sendGuest({ type: 'p2p:pat_lamb', playerId, petId });
+        return;
+      }
+      const cur = roomRef.current;
+      const curB = battleRef.current;
+      if (!cur || !curB || curB.status !== 'ongoing' || curB.paused) return;
+      const mySlot = cur.slots.find((s) => s.playerId === playerId);
+      if (!mySlot) return;
+      const next = patLambPet(curB, mySlot.id, petId);
+      if (next !== curB) {
+        broadcastBattle(next, cur);
+      }
+    },
+    [playerId, sendGuest, broadcastBattle],
+  );
+
   const submitWord = useCallback(
     (rawWord: string, targetId?: string) => {
       const cur = roomRef.current;
@@ -1037,7 +1111,10 @@ export function usePeerMultiplayer(
       const mySlot = cur.slots.find((s) => s.playerId === playerId);
       if (!mySlot) return;
 
-      const myPool = curB.poolsByCombatantId[mySlot.id] ?? [];
+      const myPool = getEffectivePoolForVerification(
+        curB.poolsByCombatantId[mySlot.id] ?? [],
+        curB.bossMechanic,
+      );
       const poolSymbols = myPool.filter((t) => t.kind !== 'wildcard').map((t) => t.symbol);
       const wildcardCount = myPool.filter((t) => t.kind === 'wildcard').length;
 
@@ -1147,5 +1224,7 @@ export function usePeerMultiplayer(
     redrawPool,
     submitWord,
     castSkill,
+    setReviveTarget: setReviveChannel,
+    patLamb,
   };
 }

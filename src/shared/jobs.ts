@@ -23,7 +23,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'warrior_slash',
         name: '破甲斬',
-        description: '消耗 3 能量斬擊目標，額外削減 1 層護盾並賦予 8 秒破防（承傷 +20%）。',
+        description: '重斬破盾 1 層，賦予 8 秒破防（承傷 +20%）。',
         targetType: 'single_enemy',
         energyCost: 3,
         powerMultiplier: 1.55,
@@ -33,7 +33,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'warrior_guard',
         name: '鋼鐵聖壁',
-        description: '消耗 5 能量展開全體守護屏障，賦予厚實護盾與 10 秒減傷。',
+        description: '展開全體護盾，賦予 10 秒減傷守護。',
         targetType: 'all_allies',
         energyCost: 5,
         powerMultiplier: 1.0,
@@ -43,7 +43,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'warrior_ultimate',
         name: '誓約劍氣斬',
-        description: '消耗 8 能量釋放奧義斬擊並賦予 10 秒灼燒，對破防目標造成 2.2 倍毀滅重創！',
+        description: '奧義重斬＋10 秒灼燒，破防目標 2.2 倍傷害！',
         targetType: 'single_enemy',
         energyCost: 8,
         powerMultiplier: 3.45,
@@ -66,7 +66,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'scholar_analyze',
         name: '洞察符彈',
-        description: '消耗 3 能量施放魔彈破盾 2 層，並賦予目標 12 秒「弱點看破」（承受傷害 +20%）！',
+        description: '魔彈破盾 2 層，賦予 12 秒看破（承傷 +20%）。',
         targetType: 'single_enemy',
         energyCost: 3,
         powerMultiplier: 1.35,
@@ -76,7 +76,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'scholar_haste',
         name: '星圖增幅陣',
-        description: '消耗 5 能量替全隊賦予 15 秒攻擊提升，期間命中弱點詞額外 +1 能量。',
+        description: '全隊 15 秒增傷，弱點詞額外 +1 能量。',
         targetType: 'all_allies',
         energyCost: 5,
         powerMultiplier: 1.0,
@@ -86,7 +86,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'scholar_meteor',
         name: '真理隕星',
-        description: '消耗 8 能量召喚星辰轟炸並賦予 10 秒灼燒，造成最高單發元素爆發傷害！',
+        description: '星辰轟炸＋10 秒灼燒，最高元素爆發！',
         targetType: 'all_enemies',
         energyCost: 8,
         powerMultiplier: 3.65,
@@ -109,7 +109,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'cleric_heal',
         name: '恩典治癒',
-        description: '消耗 3 能量為全體隊友回復大量 HP。',
+        description: '為全體隊友回復大量 HP。',
         targetType: 'all_allies',
         energyCost: 3,
         powerMultiplier: 1.45,
@@ -119,7 +119,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'cleric_smite',
         name: '聖光裁決',
-        description: '消耗 5 能量以神聖光柱懲戒 Boss，並同步替全隊回復少量 HP。',
+        description: '聖光重擊首領，同步替全隊少量回血。',
         targetType: 'single_enemy',
         energyCost: 5,
         powerMultiplier: 2.45,
@@ -129,7 +129,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'cleric_aegis',
         name: '遙遠的聖城',
-        description: '消耗 8 能量為全隊大回血，並展開聖光護盾保護隊員 12 秒內不受任何傷害！',
+        description: '全隊大回血＋12 秒聖光無敵護盾！',
         targetType: 'all_allies',
         energyCost: 8,
         powerMultiplier: 2.5,
@@ -152,7 +152,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'hunter_volley',
         name: '疾風三連矢',
-        description: '消耗 3 能量快速射出 3 發箭矢，穩定壓低血線並削盾 1 層。',
+        description: '連射 3 箭壓低血線，並破盾 1 層。',
         targetType: 'single_enemy',
         energyCost: 3,
         powerMultiplier: 1.75,
@@ -163,7 +163,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'hunter_snare',
         name: '縛影狙擊',
-        description: '消耗 5 能量強力狙擊破盾 2 層、賦予 8 秒破防（承傷 +20%），並擊退 Boss 行動條 35%！',
+        description: '破盾 2 層＋8 秒破防，擊退行動條 35%！',
         targetType: 'single_enemy',
         energyCost: 5,
         powerMultiplier: 2.25,
@@ -173,7 +173,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'hunter_rain',
         name: '星雨五連箭',
-        description: '消耗 8 能量發動 5 段高暴擊箭雨，對破防目標造成 2.05 倍爆發重創！',
+        description: '5 段高暴擊箭雨，破防目標 2.05 倍傷害！',
         targetType: 'all_enemies',
         energyCost: 8,
         powerMultiplier: 3.6,
@@ -197,7 +197,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'thief_strike',
         name: '影刃奇襲',
-        description: '消耗 2 能量發動全職業最低耗能速攻，迅速補刀並削盾 1 層。',
+        description: '極速低耗奇襲補刀，並破盾 1 層。',
         targetType: 'single_enemy',
         energyCost: 2,
         powerMultiplier: 1.3,
@@ -207,7 +207,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'thief_pilfer',
         name: '破甲毒刃',
-        description: '消耗 5 能量削盾 2 層、賦予 15 秒降攻與 12 秒劇毒，同時延緩行動條 20%！',
+        description: '破盾 2 層＋15 秒降攻劇毒，延緩行動 20%！',
         targetType: 'single_enemy',
         energyCost: 5,
         powerMultiplier: 1.85,
@@ -217,7 +217,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'thief_phantom',
         name: '幻影四連斬',
-        description: '消耗 8 能量釋放 4 段暗影連斬，對破防目標追加致命暴擊！',
+        description: '4 段暗影連斬，破防目標追加暴擊！',
         targetType: 'single_enemy',
         energyCost: 8,
         powerMultiplier: 3.5,
@@ -241,7 +241,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'bard_charge',
         name: '讚美詩',
-        description: '消耗 3 能量替其他隊友即時回復 +2 能量（無其他存活隊友時轉為音波打擊、自身回血與 10 秒增傷）！',
+        description: '隊友 +2 能量（獨行改音波攻＋回血增傷）。',
         targetType: 'all_allies',
         energyCost: 3,
         powerMultiplier: 1.0,
@@ -251,7 +251,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'bard_inspire',
         name: '普天頌讚',
-        description: '消耗 4 能量立刻替全隊每位旅人解鎖 +1 個全新注音符號！',
+        description: '全隊立刻各自解鎖 +1 個新注音！',
         targetType: 'all_allies',
         energyCost: 4,
         powerMultiplier: 1.0,
@@ -261,7 +261,7 @@ export const JOBS: Record<JobId, JobDefinition> = {
       {
         id: 'bard_finale',
         name: '歌唱永不停',
-        description: '消耗 8 能量轟擊 Boss，同時替全隊賦予 18 秒增傷並回復 HP！',
+        description: '音律轟擊首領，全隊 18 秒增傷並回血！',
         targetType: 'all_enemies',
         energyCost: 8,
         powerMultiplier: 3.25,
@@ -305,6 +305,7 @@ export interface StageDefinition {
   subtitle: string;
   difficulty: '普通' | '進階' | '史詩';
   description: string;
+  signatureMechanics: { name: string; phaseLabel: string; detail: string }[];
   boss: BossBlueprint;
 }
 
@@ -315,7 +316,14 @@ export const STAGES: Record<StageId, StageDefinition> = {
     name: '幽暗古林',
     subtitle: 'Ancient Whispering Woods',
     difficulty: '普通',
-    description: '單一首領試煉！在 4 分鐘內以連續注音組詞擊破古樹王護盾，提防半血後的劇毒孢子風暴。',
+    description: '單一首領試煉！以連續注音組詞擊破古樹王護盾，提防半血後的「古木再生」詠唱與劇毒孢子風暴。',
+    signatureMechanics: [
+      {
+        name: '古木再生',
+        phaseLabel: '二階段',
+        detail: '半血後定期開始詠唱回血，擊破護盾（BREAK）即可立刻中斷再生！',
+      },
+    ],
     boss: {
       key: 'forest_treant',
       name: '苔蘚古樹王',
@@ -345,7 +353,19 @@ export const STAGES: Record<StageId, StageDefinition> = {
     name: '灰燼遺跡',
     subtitle: 'Emberstone Temple Ruins',
     difficulty: '進階',
-    description: '熾熱神殿中的單一巨龍首領！攻勢凌厲且半血重鑄高護盾，在 4 分鐘內掌握破防打斷龍息詠唱的節奏。',
+    description: '熾熱神殿中的巨龍首領！一邊活用「過熱熔岩注音」爆發增傷，一邊在「焚城龍息蓄力」結束前破防斷招觸發反噬！',
+    signatureMechanics: [
+      {
+        name: '焚城龍息蓄力',
+        phaseLabel: '全階段',
+        detail: '定期進入紅光蓄力，倒數結束前擊破護盾可打斷大招並觸發「龍息反噬」炸出額外重傷！',
+      },
+      {
+        name: '過熱熔岩注音',
+        phaseLabel: '全階段',
+        detail: '點燃池中 1～2 顆注音：趁熱使用傷害 +30% 且破盾 +1；逾時未用會爆裂造成微量灼傷。',
+      },
+    ],
     boss: {
       key: 'ember_drake',
       name: '熾焰石像龍',
@@ -375,7 +395,19 @@ export const STAGES: Record<StageId, StageDefinition> = {
     name: '星辰聖殿',
     subtitle: 'Astral Cathedral Sanctum',
     difficulty: '史詩',
-    description: '直面吞噬言語的聖殿終極巨像！高速行動條與半血弱點重寫，全力在 4 分鐘內解放極限詞彙火力！',
+    description: '直面吞噬言語的終極巨像！一階段輪替頒布「星界律法」考驗長詞與聖言，半血二階段每 20 秒吞噬旅人一顆注音！',
+    signatureMechanics: [
+      {
+        name: '星界律法',
+        phaseLabel: '一階段',
+        detail: '定期輪替「長言之律」（3字+大增傷破盾）、「聖言試煉」（僅聖經詞可造傷並觸發爆發回血，非聖經詞 0 傷害）與「失語靜默」（暫封 1 顆注音，破防即解）。',
+      },
+      {
+        name: '星界吞噬',
+        phaseLabel: '二階段',
+        detail: '半血後每 20 秒吸收旅人注音池中的 1 顆注音（暈眩期間暫停倒數），必須以高頻出詞奪回注音！',
+      },
+    ],
     boss: {
       key: 'astral_archon',
       name: '星界律法巨像',

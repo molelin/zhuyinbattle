@@ -1,58 +1,26 @@
 import { useState } from 'react';
-import { ArrowRight, Check, FileText, Heart, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronUp, FileText, Heart, Sparkles } from 'lucide-react';
 import { STAGE_LIST, STAGES, getNextStage } from '../shared/jobs.ts';
-import type { StageId } from '../shared/types.ts';
+import {
+  ALL_LAMB_SKILL_IDS,
+  DEFAULT_LAMB_SKILL_BY_STAGE,
+  LAMB_SKILLS,
+  LOST_LAMB_DEFS,
+  PRIMARY_LAMB_SKILL_IDS,
+  type LostLambInfo,
+} from '../shared/lambPets.ts';
+import type { LambSkillId, StageId } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
 import { STAGE_BACKDROPS, STAGE_FALLBACK_GRADIENTS } from '../utils/stageAssets.ts';
-import { recordRescuedLamb, type RescuedLambProgress } from '../utils/storage.ts';
+import {
+  recordRescuedLamb,
+  setLambEquippedSkill,
+  type RescuedLambProgress,
+} from '../utils/storage.ts';
+import { LambSkillIcon } from './LambPetLoadoutModal.tsx';
 
-export interface LostLambInfo {
-  stageId: StageId;
-  name: string;
-  epithet: string;
-  sealLabel: string;
-  trappedLine: string;
-  rescuedLine: string;
-  blessing: string;
-  accentHex: string;
-  ribbonHex: string;
-}
-
-export const LOST_LAMBS: Record<StageId, LostLambInfo> = {
-  ancient_forest: {
-    stageId: 'ancient_forest',
-    name: '露露',
-    epithet: '古林翠鈴小羊',
-    sealLabel: '古木藤蔓',
-    trappedLine: '咩⋯⋯藤蔓好緊，有人聽到我的聲音嗎？',
-    rescuedLine: '咩～！謝謝你解開藤蔓，我們一起前往下一關吧！',
-    blessing: '古林晨露祝福',
-    accentHex: '#34d399',
-    ribbonHex: '#10b981',
-  },
-  ember_ruins: {
-    stageId: 'ember_ruins',
-    name: '暖暖',
-    epithet: '赤金絨巾小羊',
-    sealLabel: '餘燼火環',
-    trappedLine: '咩⋯⋯周圍都是火星，找不到回羊圈的路了⋯⋯',
-    rescuedLine: '咩～！巨龍倒下了，這份溫暖光芒送給你！',
-    blessing: '餘燼暖陽祝福',
-    accentHex: '#fb923c',
-    ribbonHex: '#f97316',
-  },
-  astral_sanctum: {
-    stageId: 'astral_sanctum',
-    name: '星絨',
-    epithet: '星輝小冠小羊',
-    sealLabel: '星象光籠',
-    trappedLine: '咩⋯⋯迷失在星輝迴廊裡出不去了⋯⋯',
-    rescuedLine: '咩～！終於平安重逢了，星輝永遠守護著你！',
-    blessing: '星輝牧者祝福',
-    accentHex: '#38bdf8',
-    ribbonHex: '#818cf8',
-  },
-};
+export type { LostLambInfo };
+export const LOST_LAMBS: Record<StageId, LostLambInfo> = LOST_LAMB_DEFS;
 
 interface LostLambPixelSpriteProps {
   stageId: StageId;
@@ -224,6 +192,11 @@ export function LostLambRescueModal({
 
   const [rescued, setRescued] = useState(false);
   const [progress, setProgress] = useState<RescuedLambProgress>(initialProgress);
+  const [showAllSkills, setShowAllSkills] = useState(false);
+
+  const selectedSkillId =
+    progress.equippedSkills[stageId] ?? DEFAULT_LAMB_SKILL_BY_STAGE[stageId];
+  const visibleSkillIds = showAllSkills ? ALL_LAMB_SKILL_IDS : PRIMARY_LAMB_SKILL_IDS;
 
   const handleRescue = () => {
     if (rescued) return;
@@ -231,6 +204,13 @@ export function LostLambRescueModal({
     const updated = recordRescuedLamb(stageId);
     setProgress(updated);
     setRescued(true);
+    onRescued(updated);
+  };
+
+  const handlePickSkill = (skillId: LambSkillId) => {
+    sound.playConfirm();
+    const updated = setLambEquippedSkill(stageId, skillId);
+    setProgress(updated);
     onRescued(updated);
   };
 
@@ -358,9 +338,83 @@ export function LostLambRescueModal({
               </button>
             </div>
           ) : (
-            <div className="pt-1 space-y-2.5">
+            <div className="pt-1 space-y-3 text-left">
+              {/* Post-Rescue 3-Choice (Expandable to 6) Skill Equip Picker */}
+              <div className="rounded-lg bg-[#111522] border border-[#e0b354]/45 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-display font-bold text-[#fef08a]">
+                    為「{lamb.name}」裝備戰鬥技能（{showAllSkills ? '全部 6 招' : '三選一'}）
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playCursor();
+                      setShowAllSkills((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7dd3fc] hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{showAllSkills ? '收合為三選一' : '看全部 6 招'}</span>
+                    {showAllSkills ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {visibleSkillIds.map((skillId) => {
+                    const skill = LAMB_SKILLS[skillId];
+                    const active = selectedSkillId === skillId;
+                    return (
+                      <button
+                        key={skillId}
+                        type="button"
+                        onClick={() => handlePickSkill(skillId)}
+                        className={`w-full rounded-md px-3 py-2 border text-left transition-all flex items-start gap-2.5 cursor-pointer ${
+                          active
+                            ? 'bg-[#261f12] border-[#e0b354] shadow-[0_0_14px_rgba(224,179,84,0.2)]'
+                            : 'bg-[#151a29] border-[#2c3549] hover:border-[#6e5e3e]'
+                        }`}
+                      >
+                        <div
+                          className="w-7 h-7 rounded border flex items-center justify-center shrink-0 mt-0.5"
+                          style={{
+                            borderColor: `${skill.accentHex}70`,
+                            backgroundColor: `${skill.accentHex}1c`,
+                            color: skill.accentHex,
+                          }}
+                        >
+                          <LambSkillIcon skillId={skillId} className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#f3efe6] truncate">
+                              {skill.name}
+                            </span>
+                            {active ? (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#34d399] shrink-0">
+                                <Check className="w-3.5 h-3.5" />
+                                已裝備
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-mono tabular-nums text-[#94a3b8] shrink-0">
+                                {skill.cooldownSec}s
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#b5ae9f] mt-0.5 leading-snug">
+                            {skill.description}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {mode === 'coop' && !isHost && nextStage && (
-                <p className="text-xs text-[#fde68a]">
+                <p className="text-xs text-[#fde68a] text-center">
                   已解救「{lamb.name}」，等待房主前往下一關「{nextStage.name}」…
                 </p>
               )}

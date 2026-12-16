@@ -158,10 +158,11 @@ export function deriveSkillVfx(
 
   const isUltimate = Boolean(anim.isUltimate);
   const isAoe = Boolean(anim.isAoe);
+  const isHeroUltimate = !actorIsMonster && isUltimate;
   const isHeavy = isUltimate || (actorIsMonster && (isAoe || bossPhase === 2));
   const hitCount = jobSkill?.hitCount ?? (actorIsMonster && isAoe ? 2 : 1);
-  const impactDelayMs = isHeavy ? 230 : 145;
-  const totalDurationMs = isHeavy ? 1860 : 1460;
+  const impactDelayMs = isHeroUltimate ? 340 : isHeavy ? 230 : 145;
+  const totalDurationMs = isHeroUltimate ? 2050 : isHeavy ? 1860 : 1460;
 
   return {
     id: anim.id,
@@ -1742,45 +1743,47 @@ export function BattleStageVfx({
             </div>
           )}
 
-          {/* Skill / Boss Cut-In Banner cleanly placed below Top HUD */}
-          <div
-            className={`absolute left-1/2 -translate-x-1/2 z-30 ${
-              hasTopHud ? 'top-[6.1rem] sm:top-[6.4rem]' : 'top-3'
-            }`}
-          >
+          {/* Skill / Boss Cut-In Banner cleanly placed below Top HUD (Hero Ultimates use Fullscreen Pixel-Silhouette Cut-In) */}
+          {!(skillVfx.isUltimate && !skillVfx.actorIsMonster) && (
             <div
-              className={`${
-                skillVfx.isHeavy
-                  ? 'animate-cutin-ultimate px-5 py-2 text-base sm:text-lg border-2'
-                  : 'animate-cutin px-4 py-1.5 text-sm sm:text-base border'
-              } rounded-md font-display font-black tracking-wide whitespace-nowrap flex items-center gap-2 shadow-[0_10px_28px_rgba(0,0,0,0.78)] ${
-                skillVfx.actorIsMonster
-                  ? skillVfx.isHeavy
-                    ? 'bg-gradient-to-r from-[#3a0a16]/95 via-[#581124]/95 to-[#3a0a16]/95 border-[#fb7185] text-[#ffe4e6] shadow-[0_0_28px_rgba(251,113,133,0.45)]'
-                    : 'bg-[#3b0f1b]/95 border-[#fb7185] text-[#fecdd3]'
-                  : skillVfx.isUltimate || skillVfx.triggeredBreak
-                    ? 'bg-gradient-to-r from-[#2e1f07]/95 via-[#4b340c]/95 to-[#2e1f07]/95 border-[#facc15] text-[#fef9c3] shadow-[0_0_30px_rgba(250,204,21,0.45)]'
-                    : skillVfx.isSupport
-                      ? 'bg-[#0e2d24]/95 border-[#34d399] text-[#a7f3d0]'
-                      : 'bg-[#12243b]/95 border-[#38bdf8] text-[#e0f2fe]'
+              className={`absolute left-1/2 -translate-x-1/2 z-30 ${
+                hasTopHud ? 'top-[6.1rem] sm:top-[6.4rem]' : 'top-3'
               }`}
             >
-              {skillVfx.isHeavy && (
-                <span
-                  className={`text-[10px] sm:text-xs font-mono font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                    skillVfx.actorIsMonster
-                      ? 'bg-[#e11d48] text-white'
-                      : 'bg-[#facc15] text-[#11131a]'
-                  }`}
-                >
-                  {skillVfx.actorIsMonster ? '強襲' : '奧義'}
+              <div
+                className={`${
+                  skillVfx.isHeavy
+                    ? 'animate-cutin-ultimate px-5 py-2 text-base sm:text-lg border-2'
+                    : 'animate-cutin px-4 py-1.5 text-sm sm:text-base border'
+                } rounded-md font-display font-black tracking-wide whitespace-nowrap flex items-center gap-2 shadow-[0_10px_28px_rgba(0,0,0,0.78)] ${
+                  skillVfx.actorIsMonster
+                    ? skillVfx.isHeavy
+                      ? 'bg-gradient-to-r from-[#3a0a16]/95 via-[#581124]/95 to-[#3a0a16]/95 border-[#fb7185] text-[#ffe4e6] shadow-[0_0_28px_rgba(251,113,133,0.45)]'
+                      : 'bg-[#3b0f1b]/95 border-[#fb7185] text-[#fecdd3]'
+                    : skillVfx.isUltimate || skillVfx.triggeredBreak
+                      ? 'bg-gradient-to-r from-[#2e1f07]/95 via-[#4b340c]/95 to-[#2e1f07]/95 border-[#facc15] text-[#fef9c3] shadow-[0_0_30px_rgba(250,204,21,0.45)]'
+                      : skillVfx.isSupport
+                        ? 'bg-[#0e2d24]/95 border-[#34d399] text-[#a7f3d0]'
+                        : 'bg-[#12243b]/95 border-[#38bdf8] text-[#e0f2fe]'
+                }`}
+              >
+                {skillVfx.isHeavy && (
+                  <span
+                    className={`text-[10px] sm:text-xs font-mono font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                      skillVfx.actorIsMonster
+                        ? 'bg-[#e11d48] text-white'
+                        : 'bg-[#facc15] text-[#11131a]'
+                    }`}
+                  >
+                    {skillVfx.actorIsMonster ? '強襲' : '奧義'}
+                  </span>
+                )}
+                <span>
+                  {skillVfx.actorName} · {skillVfx.skillName}
                 </span>
-              )}
-              <span>
-                {skillVfx.actorName} · {skillVfx.skillName}
-              </span>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Beat 2 & 3: Synchronized Impact Flash + Main Skill VFX + Heavy Shockwave Rings */}
           {skillImpactReady && (

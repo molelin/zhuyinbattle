@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, Check, Heart, Info, Palette, Swords } from 'lucide-react';
 import {
   getPoolSkinTheme,
@@ -13,10 +13,11 @@ import type {
   StageId,
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
-import { loadRescuedLambs } from '../utils/storage.ts';
+import { loadRescuedLambs, type RescuedLambProgress } from '../utils/storage.ts';
 import { AdventureChapterSelector } from './AdventureChapterSelector.tsx';
 import { JOB_CORE_TAGS, JobDetailModal } from './DetailModals.tsx';
 import { Hd2dAvatarButton } from './Hd2dAvatarButton.tsx';
+import { LambFlockSummaryStrip, LambPetLoadoutModal } from './LambPetLoadoutModal.tsx';
 import { HeroPixelSprite } from './PixelSprites.tsx';
 
 interface SoloSetupViewProps {
@@ -51,7 +52,9 @@ export function SoloSetupView({
 
   const equippedTitle = getTitleDef(equippedTitleId);
   const equippedSkin = getPoolSkinTheme(equippedPoolSkinId);
-  const rescuedLambCount = useMemo(() => loadRescuedLambs().rescuedStageIds.length, []);
+  const [lambProgress, setLambProgress] = useState<RescuedLambProgress>(() => loadRescuedLambs());
+  const [lambModalStage, setLambModalStage] = useState<StageId | null | undefined>(undefined);
+  const rescuedLambCount = lambProgress.rescuedStageIds.length;
 
   const toggleDict = (key: keyof DictionarySettings) => {
     const next = { ...dictSettings, [key]: !dictSettings[key] };
@@ -272,6 +275,15 @@ export function SoloSetupView({
         </div>
       </section>
 
+      {/* Rescued Lamb Companions & Equipable Skills */}
+      <section className="mt-6">
+        <LambFlockSummaryStrip
+          progress={lambProgress}
+          onOpenLoadout={(stId) => setLambModalStage(stId ?? null)}
+          helperNote="已解救的小羊將自動隨隊出戰，幫你補血、提示卡池詞語或破盾。"
+        />
+      </section>
+
       {inspectJobId && (
         <JobDetailModal
           jobId={inspectJobId}
@@ -279,6 +291,15 @@ export function SoloSetupView({
           isSelected={inspectJobId === jobId}
           onSelect={setJobId}
           onClose={() => setInspectJobId(null)}
+        />
+      )}
+
+      {lambModalStage !== undefined && (
+        <LambPetLoadoutModal
+          progress={lambProgress}
+          initialStageId={lambModalStage ?? undefined}
+          onChange={setLambProgress}
+          onClose={() => setLambModalStage(undefined)}
         />
       )}
     </div>

@@ -24,7 +24,10 @@ import {
   advanceBattleTick,
   castHeroSkill,
   createInitialBattleState,
+  getEffectivePoolForVerification,
+  patLambPet,
   redrawPersonalPool,
+  setReviveTarget,
   submitHeroWord,
   toggleBattlePause,
 } from './shared/battleEngine.ts';
@@ -42,6 +45,7 @@ import { bgm, type BgmIntensity, type BgmTrackId } from './utils/bgm.ts';
 import { sound } from './utils/sound.ts';
 import { TITLE_VISTA_IMAGE } from './utils/stageAssets.ts';
 import {
+  getEquippedLambPets,
   getOrCreatePlayerId,
   loadNickname,
   saveNickname,
@@ -269,6 +273,7 @@ export default function App() {
       stageId: config.stageId,
       dictSettings: config.dictSettings,
       slots: [soloSlot],
+      lambPets: getEquippedLambPets(),
     });
 
     setSoloBattle(battle);
@@ -279,7 +284,10 @@ export default function App() {
     const current = soloBattleRef.current;
     if (!current || current.status !== 'ongoing') return;
 
-    const myPool = current.poolsByCombatantId.solo_hero ?? [];
+    const myPool = getEffectivePoolForVerification(
+      current.poolsByCombatantId.solo_hero ?? [],
+      current.bossMechanic,
+    );
     const poolSymbols = myPool.filter((t) => t.kind !== 'wildcard').map((t) => t.symbol);
     const wildcardCount = myPool.filter((t) => t.kind === 'wildcard').length;
 
@@ -387,6 +395,12 @@ export default function App() {
           onRedrawPool={() => {
             setSoloBattle((prev) => (prev ? redrawPersonalPool(prev, 'solo_hero') : prev));
           }}
+          onSetReviveTarget={(targetId) => {
+            setSoloBattle((prev) => (prev ? setReviveTarget(prev, 'solo_hero', targetId) : prev));
+          }}
+          onPatLamb={(petId) => {
+            setSoloBattle((prev) => (prev ? patLambPet(prev, 'solo_hero', petId) : prev));
+          }}
           onRestartOrLobby={() => {
             if (lastSoloConfig) startSoloBattle(lastSoloConfig);
           }}
@@ -448,6 +462,8 @@ export default function App() {
           onCastSkill={mp.castSkill}
           onTogglePause={mp.togglePause}
           onRedrawPool={mp.redrawPool}
+          onSetReviveTarget={mp.setReviveTarget}
+          onPatLamb={mp.patLamb}
           onRestartOrLobby={mp.returnToLobby}
           onNextStage={mp.room.mode === 'coop' ? mp.startNextStage : undefined}
           onExit={() => {

@@ -336,6 +336,51 @@ export interface CastRecord {
   meaning?: string;
 }
 
+export type AstralDecreeKind = 'long_word' | 'bible_trial' | 'silence_symbol';
+
+export interface HeatedTileEntry {
+  symbol: string;
+  /** Remaining ms before this overheated tile explodes and deals self-burn damage */
+  remainingMs: number;
+  maxMs: number;
+}
+
+export interface BossMechanicState {
+  // ===== Stage 1 (幽暗古林・苔蘚古樹王): Phase 2 古木再生 =====
+  regenCooldownMs?: number;
+  regenChannelMs?: number;
+  regenChannelMaxMs?: number;
+  regenTickAccumMs?: number;
+
+  // ===== Stage 2 (灰燼遺跡・熾焰石像龍): 焚城龍息蓄力 + 過熱熔岩注音 =====
+  breathCooldownMs?: number;
+  breathChargeMs?: number;
+  breathChargeMaxMs?: number;
+  lavaCooldownMs?: number;
+  heatedTilesByCombatantId?: Record<string, HeatedTileEntry[]>;
+
+  // ===== Stage 3 (星辰聖殿・星界律法巨像): Phase 1 星界律法 / Phase 2 每 20 秒吸收注音 =====
+  activeDecree?: AstralDecreeKind | null;
+  decreeRemainingMs?: number;
+  decreeMaxMs?: number;
+  silencedSymbol?: string | null;
+  absorbCooldownMs?: number;
+  absorbIntervalMs?: number;
+  lastAbsorbedEvent?: {
+    symbolsByCombatantId: Record<string, string>;
+    summaryText: string;
+    timestamp: number;
+  } | null;
+  absorbedCountByCombatantId?: Record<string, number>;
+}
+
+export interface ReviveChannelState {
+  /** Fallen teammate combatant ID -> accumulated revive progress in ms (0..8000) */
+  progressMsByTargetId: Record<string, number>;
+  /** Alive rescuer combatant ID -> fallen teammate combatant ID currently being held */
+  activeRescuerToTarget: Record<string, string>;
+}
+
 export interface BattleState {
   id: string;
   mode: GameMode;
@@ -353,6 +398,10 @@ export interface BattleState {
   bossPhase: 1 | 2;
   /** Temporary dramatic banner when Boss enters Phase 2 */
   phaseBanner: { text: string; timestamp: number } | null;
+  /** Stage-specific Boss signature mechanic state (synced in Solo & Multiplayer) */
+  bossMechanic?: BossMechanicState;
+  /** Hold-to-revive teammate channeling state (Solo/Co-op/PvP) */
+  reviveState?: ReviveChannelState;
   /** Dynamic stage weather & day-night lighting state (active in adventure stages) */
   atmosphere?: StageAtmosphereState;
   combatants: Combatant[];
@@ -376,6 +425,48 @@ export interface BattleState {
   totalBreaks: number;
   totalDamageDealt: number;
   castHistory: CastRecord[];
+  /** Rescued Lamb companions assisting the party in real-time Solo/Co-op battles */
+  lambPets?: BattleLambPetState[];
+}
+
+export type LambSkillId =
+  | 'heal_nuzzle'
+  | 'revive_helper'
+  | 'word_hint'
+  | 'shield_bonk'
+  | 'symbol_fetch'
+  | 'bible_chorus';
+
+export interface EquippedLambPet {
+  lambId: StageId;
+  skillId: LambSkillId;
+}
+
+export interface BattleLambPetHint {
+  targetCombatantId: string;
+  targetName: string;
+  firstChar: string;
+  wordLength: number;
+  isBible?: boolean;
+  hitsWeakness?: boolean;
+  expiresAt: number;
+}
+
+export interface BattleLambPetState {
+  id: string;
+  lambId: StageId;
+  name: string;
+  skillId: LambSkillId;
+  team: TeamSide;
+  cooldownMs: number;
+  maxCooldownMs: number;
+  actionState: 'idle' | 'running_to_ally' | 'reviving' | 'charging_boss' | 'cheering';
+  targetCombatantId: string | null;
+  actionTimerMs: number;
+  activeHint?: BattleLambPetHint;
+  speechText?: string;
+  speechExpiresAt?: number;
+  patReadyAt?: number;
 }
 
 export interface RoomSlot {
@@ -452,6 +543,14 @@ export type ClientWsMessage =
       type: 'battle:cast_skill';
       skillId: string;
       targetId?: string;
+    }
+  | {
+      type: 'battle:set_revive';
+      targetId: string | null;
+    }
+  | {
+      type: 'battle:pat_lamb';
+      petId: string;
     };
 
 export type ServerWsMessage =

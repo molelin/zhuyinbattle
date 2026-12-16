@@ -342,6 +342,18 @@ export function StageDetailModal({
                   破防定身窗口：{(preview.scaling.breakDurationMs / 1000).toFixed(1)} 秒 · 限時 4 分鐘
                 </div>
               </div>
+              {stage.signatureMechanics.length > 0 && (
+                <div className="pt-2 border-t border-[#252c3e] space-y-1.5">
+                  <div className="text-[11px] font-bold text-[#e0b354]">魔王專屬特色</div>
+                  {stage.signatureMechanics.map((m) => (
+                    <div key={m.name} className="text-xs leading-relaxed text-[#cbd5e1]">
+                      <span className="font-bold text-[#fef08a]">{m.name}</span>
+                      <span className="text-[#94a3b8]"> · {m.phaseLabel}：</span>
+                      <span className="text-[#cbd5e1]">{m.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {mode === 'coop' && (
                 <p className="text-[11px] text-[#9ea6b8] pt-1 border-t border-[#252c3e]">
                   {preview.scaling.summary}

@@ -117,7 +117,7 @@ service cloud.firestore {
         && data.actorUid == request.auth.uid
         && data.type in [
           'select_job', 'toggle_team', 'toggle_ready',
-          'submit_word', 'cast_skill', 'redraw_pool', 'toggle_pause'
+          'submit_word', 'cast_skill', 'redraw_pool', 'toggle_pause', 'set_revive', 'pat_lamb'
         ]
         && isValidActionPayload(data.payload)
         && data.createdAt is timestamp;

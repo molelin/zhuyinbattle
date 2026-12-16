@@ -10,6 +10,13 @@ export type CameraImpulseKind =
   | 'break'
   | 'skill'
   | 'ultimate'
+  | 'ultimate_warrior'
+  | 'ultimate_scholar'
+  | 'ultimate_cleric'
+  | 'ultimate_hunter'
+  | 'ultimate_thief'
+  | 'ultimate_bard'
+  | 'cutin_lock'
   | 'boss_heavy'
   | 'multihit_tick';
 
@@ -17,6 +24,8 @@ export interface CameraImpulseOptions {
   kind: CameraImpulseKind;
   /** Direction of the strike ('right' = hero hitting right-side boss; 'left' = boss hitting left-side party) */
   direction?: 'right' | 'left';
+  /** Optional intensity multiplier (e.g. 0.45 for whole-viewport frame tremor vs 1.0 for battle diorama) */
+  intensity?: number;
 }
 
 interface ImpulseSpec {
@@ -95,18 +104,115 @@ const IMPULSE_SPECS: Record<CameraImpulseKind, ImpulseSpec> = {
     hitStopMs: 28,
     durationMs: 490,
   },
+  cutin_lock: {
+    kickX: -5.5,
+    kickY: -3.0,
+    shakeAmpX: 4.2,
+    shakeAmpY: 3.0,
+    zoomPunch: 0.026,
+    rotDeg: -0.45,
+    freqX: 58,
+    freqY: 49,
+    damping: 11.0,
+    hitStopMs: 24,
+    durationMs: 290,
+  },
   ultimate: {
-    kickX: 12.5,
-    kickY: 6.5,
+    kickX: 13.5,
+    kickY: 7.5,
+    shakeAmpX: 12.5,
+    shakeAmpY: 9.0,
+    zoomPunch: 0.048,
+    rotDeg: 0.82,
+    freqX: 46,
+    freqY: 38,
+    damping: 5.8,
+    hitStopMs: 56,
+    durationMs: 820,
+  },
+  // Warrior — 誓約劍氣斬: Massive horizontal cleave kick + heavy seismic slam
+  ultimate_warrior: {
+    kickX: 16.5,
+    kickY: 8.0,
+    shakeAmpX: 14.5,
+    shakeAmpY: 9.5,
+    zoomPunch: 0.056,
+    rotDeg: 1.05,
+    freqX: 42,
+    freqY: 34,
+    damping: 5.2,
+    hitStopMs: 64,
+    durationMs: 880,
+  },
+  // Scholar — 真理隕星: Colossal downward meteor sky-slam + deep ground quake
+  ultimate_scholar: {
+    kickX: 7.0,
+    kickY: 16.5,
+    shakeAmpX: 10.5,
+    shakeAmpY: 14.5,
+    zoomPunch: 0.054,
+    rotDeg: -0.78,
+    freqX: 32,
+    freqY: 26,
+    damping: 4.9,
+    hitStopMs: 62,
+    durationMs: 940,
+  },
+  // Cleric — 遙遠的聖城: Majestic cathedral bell swell + radiant resonant shudder
+  ultimate_cleric: {
+    kickX: 4.5,
+    kickY: -10.5,
+    shakeAmpX: 7.5,
+    shakeAmpY: 9.5,
+    zoomPunch: 0.046,
+    rotDeg: 0.42,
+    freqX: 30,
+    freqY: 24,
+    damping: 4.6,
+    hitStopMs: 48,
+    durationMs: 920,
+  },
+  // Hunter — 星雨五連箭: Crisp high-velocity piercing sniper snap + rapid tremor
+  ultimate_hunter: {
+    kickX: 14.5,
+    kickY: 4.5,
     shakeAmpX: 11.5,
-    shakeAmpY: 8.2,
+    shakeAmpY: 7.2,
     zoomPunch: 0.044,
     rotDeg: 0.72,
-    freqX: 44,
-    freqY: 37,
-    damping: 6.2,
-    hitStopMs: 52,
+    freqX: 64,
+    freqY: 54,
+    damping: 6.4,
+    hitStopMs: 42,
     durationMs: 740,
+  },
+  // Thief — 幻影四連斬: Razor-sharp dimensional whip-snap with fierce rotational slash twist
+  ultimate_thief: {
+    kickX: 15.0,
+    kickY: -6.5,
+    shakeAmpX: 13.5,
+    shakeAmpY: 10.0,
+    zoomPunch: 0.052,
+    rotDeg: -1.15,
+    freqX: 68,
+    freqY: 58,
+    damping: 6.2,
+    hitStopMs: 46,
+    durationMs: 780,
+  },
+  // Bard — 歌唱永不停: Sweeping harmonic bass-wave ripple + joyful crescendo punch
+  ultimate_bard: {
+    kickX: 11.0,
+    kickY: -7.5,
+    shakeAmpX: 10.0,
+    shakeAmpY: 10.5,
+    zoomPunch: 0.048,
+    rotDeg: 0.68,
+    freqX: 36,
+    freqY: 31,
+    damping: 5.0,
+    hitStopMs: 44,
+    durationMs: 880,
   },
   boss_heavy: {
     kickX: -9.5,
@@ -122,25 +228,47 @@ const IMPULSE_SPECS: Record<CameraImpulseKind, ImpulseSpec> = {
     durationMs: 700,
   },
   multihit_tick: {
-    kickX: 5.5,
-    kickY: 2.2,
-    shakeAmpX: 4.8,
-    shakeAmpY: 3.4,
-    zoomPunch: 0.015,
-    rotDeg: 0.28,
-    freqX: 62,
-    freqY: 53,
-    damping: 13.5,
+    kickX: 6.2,
+    kickY: 2.6,
+    shakeAmpX: 5.4,
+    shakeAmpY: 3.8,
+    zoomPunch: 0.018,
+    rotDeg: 0.34,
+    freqX: 64,
+    freqY: 55,
+    damping: 12.8,
     hitStopMs: 0,
-    durationMs: 260,
+    durationMs: 280,
   },
 };
 
 interface ActiveImpulse {
   spec: ImpulseSpec;
   dirSign: number;
+  intensity: number;
   phaseOffset: number;
   startMs: number;
+}
+
+export function getUltimateCameraKind(
+  jobId?: 'warrior' | 'scholar' | 'cleric' | 'hunter' | 'thief' | 'bard',
+): CameraImpulseKind {
+  switch (jobId) {
+    case 'warrior':
+      return 'ultimate_warrior';
+    case 'scholar':
+      return 'ultimate_scholar';
+    case 'cleric':
+      return 'ultimate_cleric';
+    case 'hunter':
+      return 'ultimate_hunter';
+    case 'thief':
+      return 'ultimate_thief';
+    case 'bard':
+      return 'ultimate_bard';
+    default:
+      return 'ultimate';
+  }
 }
 
 export class StageCameraController {
@@ -155,7 +283,7 @@ export class StageCameraController {
     }
   }
 
-  trigger({ kind, direction = 'right' }: CameraImpulseOptions): void {
+  trigger({ kind, direction = 'right', intensity = 1 }: CameraImpulseOptions): void {
     if (typeof window === 'undefined') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
@@ -171,6 +299,7 @@ export class StageCameraController {
     this.impulses.push({
       spec,
       dirSign,
+      intensity: Math.max(0.1, Math.min(1.5, intensity)),
       phaseOffset: Math.random() * 0.9,
       startMs: now,
     });
@@ -211,15 +340,15 @@ export class StageCameraController {
       if (elapsedMs >= imp.spec.durationMs) continue;
       remaining.push(imp);
 
-      const { spec, dirSign, phaseOffset } = imp;
+      const { spec, dirSign, intensity, phaseOffset } = imp;
 
       if (elapsedMs < spec.hitStopMs) {
         // Crisp hit-stop compression frame: holds peak directional impact & micro-zoom
         const holdRatio = 0.75 + 0.25 * (elapsedMs / Math.max(1, spec.hitStopMs));
-        totalX += spec.kickX * dirSign * holdRatio;
-        totalY += spec.kickY * holdRatio;
-        totalZoom += spec.zoomPunch * holdRatio;
-        totalRot += spec.rotDeg * dirSign * holdRatio;
+        totalX += spec.kickX * dirSign * holdRatio * intensity;
+        totalY += spec.kickY * holdRatio * intensity;
+        totalZoom += spec.zoomPunch * holdRatio * intensity;
+        totalRot += spec.rotDeg * dirSign * holdRatio * intensity;
         continue;
       }
 
@@ -231,10 +360,10 @@ export class StageCameraController {
       const oscX = Math.cos(spec.freqX * t + phaseOffset);
       const oscY = Math.sin(spec.freqY * t + phaseOffset * 1.3);
 
-      totalX += (spec.kickX * fastKickDecay + spec.shakeAmpX * oscX * decay) * dirSign;
-      totalY += spec.kickY * fastKickDecay + spec.shakeAmpY * oscY * decay;
-      totalZoom += spec.zoomPunch * zoomDecay;
-      totalRot += spec.rotDeg * dirSign * Math.cos(spec.freqX * 0.55 * t) * decay;
+      totalX += (spec.kickX * fastKickDecay + spec.shakeAmpX * oscX * decay) * dirSign * intensity;
+      totalY += (spec.kickY * fastKickDecay + spec.shakeAmpY * oscY * decay) * intensity;
+      totalZoom += spec.zoomPunch * zoomDecay * intensity;
+      totalRot += spec.rotDeg * dirSign * Math.cos(spec.freqX * 0.55 * t) * decay * intensity;
     }
 
     this.impulses = remaining;
@@ -246,10 +375,10 @@ export class StageCameraController {
     }
 
     // Smooth soft-clamp so overlapping multiplayer ultimates never clip outside viewport bounds
-    const clampedX = Math.max(-16, Math.min(16, totalX));
-    const clampedY = Math.max(-13, Math.min(13, totalY));
-    const clampedZoom = Math.min(0.052, Math.max(0, totalZoom));
-    const clampedRot = Math.max(-1.0, Math.min(1.0, totalRot));
+    const clampedX = Math.max(-20, Math.min(20, totalX));
+    const clampedY = Math.max(-17, Math.min(17, totalY));
+    const clampedZoom = Math.min(0.062, Math.max(0, totalZoom));
+    const clampedRot = Math.max(-1.25, Math.min(1.25, totalRot));
 
     el.style.transform = `translate3d(${clampedX.toFixed(2)}px, ${clampedY.toFixed(2)}px, 0) scale(${(1 + clampedZoom).toFixed(4)}) rotate(${clampedRot.toFixed(3)}deg)`;
     this.rafId = window.requestAnimationFrame(this.step);

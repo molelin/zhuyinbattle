@@ -34,9 +34,11 @@ import {
 import { JOB_LIST, JOBS, STAGES } from '../shared/jobs.ts';
 import type { DictionarySettings, JobId, StageId } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
+import { loadRescuedLambs, type RescuedLambProgress } from '../utils/storage.ts';
 import { AdventureChapterSelector } from './AdventureChapterSelector.tsx';
 import { JOB_CORE_TAGS, JobDetailModal } from './DetailModals.tsx';
 import { Hd2dAvatarButton } from './Hd2dAvatarButton.tsx';
+import { LambFlockSummaryStrip, LambPetLoadoutModal } from './LambPetLoadoutModal.tsx';
 import { HeroPixelSprite } from './PixelSprites.tsx';
 
 interface MultiplayerHubViewProps {
@@ -74,6 +76,8 @@ export function MultiplayerHubView({
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
   const [inspectJobId, setInspectJobId] = useState<JobId | null>(null);
+  const [lambProgress, setLambProgress] = useState<RescuedLambProgress>(() => loadRescuedLambs());
+  const [lambModalStage, setLambModalStage] = useState<StageId | null | undefined>(undefined);
 
   const equippedTitle = getTitleDef(equippedTitleId);
   const equippedSkin = getPoolSkinTheme(equippedPoolSkinId);
@@ -575,6 +579,20 @@ export function MultiplayerHubView({
                 </div>
               </div>
             )}
+
+            {/* Co-op Rescued Lamb Companions Strip */}
+            {room.mode === 'coop' && (
+              <LambFlockSummaryStrip
+                progress={lambProgress}
+                onOpenLoadout={(stId) => setLambModalStage(stId ?? null)}
+                title={isHost ? '本場出戰小羊夥伴（房主裝備）' : '我的小羊夥伴裝備'}
+                helperNote={
+                  isHost
+                    ? '合作討伐開戰時，你已解救的小羊會隨全隊出戰（支援 0.5× 協助復活、補血與詞語提示）。'
+                    : '合作討伐將以房主解救並裝備的小羊隨隊出戰；你也可先調整自己的小羊配置。'
+                }
+              />
+            )}
           </div>
 
           {/* Right: QR Code Invite + Host Room Settings + Start / Ready CTA */}
@@ -820,6 +838,15 @@ export function MultiplayerHubView({
             />
           );
         })()}
+
+        {lambModalStage !== undefined && (
+          <LambPetLoadoutModal
+            progress={lambProgress}
+            initialStageId={lambModalStage ?? undefined}
+            onChange={setLambProgress}
+            onClose={() => setLambModalStage(undefined)}
+          />
+        )}
       </div>
     );
   }

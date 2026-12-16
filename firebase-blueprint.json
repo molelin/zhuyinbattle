@@ -133,7 +133,9 @@
             "submit_word",
             "cast_skill",
             "redraw_pool",
-            "toggle_pause"
+            "toggle_pause",
+            "set_revive",
+            "pat_lamb"
           ]
         },
         "payload": {

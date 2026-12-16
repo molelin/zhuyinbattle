@@ -4,7 +4,9 @@ import {
   BookOpen,
   CheckCircle2,
   Delete,
+  Flame,
   Keyboard,
+  Lightbulb,
   Loader2,
   Lock,
   RotateCcw,
@@ -19,6 +21,7 @@ import {
   ZHUYIN_MEDIALS,
 } from '../shared/dictionary.ts';
 import { getPoolSkinTheme, type PoolSkinId } from '../shared/achievements.ts';
+import { getActiveSilencedSymbol } from '../shared/battleEngine.ts';
 import {
   EMPTY_SYLLABLE_DRAFT,
   ZHUYIN_TONES,
@@ -32,7 +35,11 @@ import {
   type ZhuyinTone,
 } from '../shared/zhuyinPhonetics.ts';
 import type {
+  BattleLambPetHint,
+  BossMechanicState,
   DictionarySettings,
+  HeatedTileEntry,
+  StageId,
   Weakness,
   WordSubmitFeedback,
   WordVerificationResult,
@@ -50,8 +57,12 @@ interface ZhuyinPoolPanelProps {
   dictSettings: DictionarySettings;
   usedWords: string[];
   targetWeaknesses: Weakness[];
+  bossMechanic?: BossMechanicState;
+  myCombatantId?: string | null;
   disabled: boolean;
   paused?: boolean;
+  revivingTargetName?: string | null;
+  lambHint?: (BattleLambPetHint & { lambName: string; lambId: StageId }) | null;
   lastUnlocked: { symbol: string; timestamp: number } | null;
   wordFeedback: WordSubmitFeedback | null;
   submittingWord: boolean;
@@ -67,8 +78,12 @@ export function ZhuyinPoolPanel({
   dictSettings,
   usedWords,
   targetWeaknesses,
+  bossMechanic,
+  myCombatantId,
   disabled,
   paused = false,
+  revivingTargetName = null,
+  lambHint = null,
   lastUnlocked,
   wordFeedback,
   submittingWord,
@@ -119,9 +134,31 @@ export function ZhuyinPoolPanel({
   const finals = useMemo(() => pool.filter((t) => t.kind === 'final'), [pool]);
   const unlockedCount = initials.length + medials.length + finals.length;
 
+  const silencedSymbol = getActiveSilencedSymbol(bossMechanic);
+
+  const myHeatedTiles = useMemo<HeatedTileEntry[]>(
+    () => (myCombatantId ? (bossMechanic?.heatedTilesByCombatantId?.[myCombatantId] ?? []) : []),
+    [bossMechanic?.heatedTilesByCombatantId, myCombatantId],
+  );
+  const heatedTileMap = useMemo(() => {
+    const map = new Map<string, HeatedTileEntry>();
+    for (const h of myHeatedTiles) map.set(h.symbol, h);
+    return map;
+  }, [myHeatedTiles]);
+
+  const recentAbsorbedSymbol = useMemo(() => {
+    const ev = bossMechanic?.lastAbsorbedEvent;
+    if (!ev || !myCombatantId) return null;
+    if (Date.now() - ev.timestamp > 5_200) return null;
+    return ev.symbolsByCombatantId[myCombatantId] ?? null;
+  }, [bossMechanic?.lastAbsorbedEvent, myCombatantId]);
+
   const poolSymbols = useMemo(
-    () => pool.filter((t) => t.kind !== 'wildcard').map((t) => t.symbol),
-    [pool],
+    () =>
+      pool
+        .filter((t) => t.kind !== 'wildcard' && (!silencedSymbol || t.symbol !== silencedSymbol))
+        .map((t) => t.symbol),
+    [pool, silencedSymbol],
   );
   const unlockedPoolSet = useMemo(() => new Set(poolSymbols), [poolSymbols]);
   const poolKey = poolSymbols.join(',');
@@ -147,6 +184,16 @@ export function ZhuyinPoolPanel({
     () => computeZhuyinKeyboardLighting(draft, unlockedPoolSet, wildcardCount),
     [draft, unlockedPoolSet, wildcardCount],
   );
+
+  // If a Zhuyin symbol currently in the player's click-draft gets silenced or absorbed, clear draft safely
+  useEffect(() => {
+    if (!draft.initial && !draft.medial && !draft.final) return;
+    const parts = [draft.initial, draft.medial, draft.final].filter(Boolean) as string[];
+    const hasBlocked = parts.some((sym) => !unlockedPoolSet.has(sym));
+    if (hasBlocked) {
+      setDraft(EMPTY_SYLLABLE_DRAFT);
+    }
+  }, [draft, unlockedPoolSet]);
 
   const hasDraft = Boolean(draft.initial || draft.medial || draft.final);
   const hasPoolBuffer = Boolean(committedChars || pendingSyllables.length > 0 || hasDraft);
@@ -549,28 +596,52 @@ export function ZhuyinPoolPanel({
   const renderTile = (tile: ZhuyinTile, accentClass: string) => {
     const isNew = isRecentlyUnlocked(tile.symbol);
     const isWeakness = bossWeaknessSet.has(tile.symbol);
+    const isSilenced = Boolean(silencedSymbol && tile.symbol === silencedSymbol);
+    const heatedEntry = heatedTileMap.get(tile.symbol);
+    const heatedSec = heatedEntry ? Math.ceil(heatedEntry.remainingMs / 1000) : 0;
 
     if (inputMode === 'keyboard') {
-      const isMatched = keyboardHighlightedSymbols.has(tile.symbol);
+      const isMatched = !isSilenced && keyboardHighlightedSymbols.has(tile.symbol);
       return (
         <span
           key={tile.id}
+          title={
+            isSilenced
+              ? `【失語靜默】暫時封鎖「${tile.symbol}」`
+              : heatedEntry
+                ? `【過熱熔岩注音】使用傷害 +30%・破盾 +1（${heatedSec}秒後爆裂）`
+                : undefined
+          }
           className={`relative inline-flex items-center justify-center min-w-[2rem] h-7 sm:h-8 px-1.5 rounded border font-bold text-sm select-none transition-all duration-150 ${
-            isMatched
-              ? 'bg-[#059669]/35 border-[#34d399] text-[#ecfdf5] shadow-[0_0_14px_rgba(52,211,153,0.75)] ring-2 ring-[#34d399]/75 scale-105 z-10'
-              : isNew
-                ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_12px_rgba(250,204,21,0.55)] scale-105'
-                : accentClass
+            isSilenced
+              ? 'bg-[#1f1033]/85 border-[#a855f7]/75 text-[#a78bfa]/70 line-through opacity-75'
+              : isMatched
+                ? 'bg-[#059669]/35 border-[#34d399] text-[#ecfdf5] shadow-[0_0_14px_rgba(52,211,153,0.75)] ring-2 ring-[#34d399]/75 scale-105 z-10'
+                : heatedEntry
+                  ? 'bg-gradient-to-b from-[#7c2d12]/90 to-[#451409]/95 border-[#fb923c] text-[#ffedd5] shadow-[0_0_12px_rgba(249,115,22,0.8)] animate-pulse'
+                  : isNew
+                    ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_12px_rgba(250,204,21,0.55)] scale-105'
+                    : accentClass
           }`}
         >
           {tile.symbol}
-          {isWeakness && (
+          {isWeakness && !isSilenced && (
             <span
               className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.9)]"
               title="命中首領弱點注音"
             />
           )}
-          {isNew && (
+          {isSilenced && (
+            <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-[#7c3aed] text-white flex items-center justify-center shadow">
+              <Lock className="w-2 h-2" />
+            </span>
+          )}
+          {heatedEntry && !isSilenced && (
+            <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#ea580c] text-[#fff7ed] text-[8px] font-mono font-black leading-tight shadow">
+              {heatedSec}s
+            </span>
+          )}
+          {isNew && !heatedEntry && !isSilenced && (
             <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
               NEW
             </span>
@@ -579,26 +650,39 @@ export function ZhuyinPoolPanel({
       );
     }
 
-    const isSelected = lighting.selectedSymbols.has(tile.symbol);
-    const isLit = lighting.litSymbols.has(tile.symbol);
+    const isSelected = !isSilenced && lighting.selectedSymbols.has(tile.symbol);
+    const isLit = !isSilenced && lighting.litSymbols.has(tile.symbol);
     const isGuiding = hasDraft && isLit && !isSelected;
 
     return (
       <button
         key={tile.id}
         type="button"
-        disabled={disabled || !isLit}
+        disabled={disabled || !isLit || isSilenced}
         onClick={() => handleTileClick(tile.symbol)}
+        title={
+          isSilenced
+            ? `【失語靜默】暫時封鎖「${tile.symbol}」`
+            : heatedEntry
+              ? `【過熱熔岩注音】使用傷害 +30%・破盾 +1（${heatedSec}秒後爆裂）`
+              : undefined
+        }
         className={`relative inline-flex items-center justify-center min-w-[2.05rem] h-8 sm:min-w-[1.85rem] sm:h-7 px-1 rounded border font-bold text-sm sm:text-[13px] select-none transition-all duration-150 ${
-          isSelected
-            ? 'bg-[#e0b354] border-[#fef08a] text-[#0d1018] shadow-[0_0_12px_rgba(250,204,21,0.85)] ring-2 ring-[#fef08a]/80 scale-105 z-10 cursor-pointer'
-            : isGuiding
-              ? 'bg-[#0c2d2a] border-[#34d399] text-[#ecfdf5] shadow-[0_0_10px_rgba(52,211,153,0.5)] hover:bg-[#11423d] hover:scale-105 cursor-pointer'
-              : isLit
-                ? isNew
-                  ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.5)] hover:brightness-125 cursor-pointer'
-                  : `${accentClass} hover:brightness-125 hover:border-[#e0b354] hover:scale-105 active:scale-95 cursor-pointer`
-                : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 scale-[0.95] cursor-not-allowed'
+          isSilenced
+            ? 'bg-[#1f1033]/85 border-[#a855f7]/75 text-[#a78bfa]/65 line-through opacity-70 cursor-not-allowed'
+            : isSelected
+              ? 'bg-[#e0b354] border-[#fef08a] text-[#0d1018] shadow-[0_0_12px_rgba(250,204,21,0.85)] ring-2 ring-[#fef08a]/80 scale-105 z-10 cursor-pointer'
+              : isGuiding
+                ? heatedEntry
+                  ? 'bg-[#7c2d12] border-[#fb923c] text-[#fff7ed] shadow-[0_0_12px_rgba(249,115,22,0.8)] hover:scale-105 cursor-pointer'
+                  : 'bg-[#0c2d2a] border-[#34d399] text-[#ecfdf5] shadow-[0_0_10px_rgba(52,211,153,0.5)] hover:bg-[#11423d] hover:scale-105 cursor-pointer'
+                : isLit
+                  ? heatedEntry
+                    ? 'bg-gradient-to-b from-[#7c2d12]/90 to-[#451409]/95 border-[#fb923c] text-[#ffedd5] shadow-[0_0_12px_rgba(249,115,22,0.75)] hover:brightness-125 hover:scale-105 cursor-pointer'
+                    : isNew
+                      ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.5)] hover:brightness-125 cursor-pointer'
+                      : `${accentClass} hover:brightness-125 hover:border-[#e0b354] hover:scale-105 active:scale-95 cursor-pointer`
+                  : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 scale-[0.95] cursor-not-allowed'
         }`}
       >
         {tile.symbol}
@@ -608,7 +692,17 @@ export function ZhuyinPoolPanel({
             title="命中首領弱點注音"
           />
         )}
-        {isNew && isLit && !isSelected && (
+        {isSilenced && (
+          <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-[#7c3aed] text-white flex items-center justify-center shadow">
+            <Lock className="w-2 h-2" />
+          </span>
+        )}
+        {heatedEntry && isLit && !isSelected && (
+          <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#ea580c] text-[#fff7ed] text-[8px] font-mono font-black leading-tight shadow">
+            {heatedSec}s
+          </span>
+        )}
+        {isNew && isLit && !isSelected && !heatedEntry && (
           <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
             NEW
           </span>
@@ -698,6 +792,79 @@ export function ZhuyinPoolPanel({
         </div>
       ) : (
         <>
+          {/* Teammate Hold-to-Revive Channeling Lockout Banner */}
+          {revivingTargetName && (
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-[#facc15]/85 bg-[#2a1f08]/95 text-[11px] sm:text-xs text-[#fef08a] shadow-[0_0_16px_rgba(250,204,21,0.28)]">
+              <Sparkles className="w-3.5 h-3.5 text-[#facc15] shrink-0 animate-pulse" />
+              <span className="truncate font-bold">
+                正在長按復活【{revivingTargetName}】… 暫停輸入注音與施法（放開角色即可恢復）
+              </span>
+            </div>
+          )}
+
+          {/* Rescued Lamb Pet First-Character Word Hint Banner */}
+          {lambHint && !revivingTargetName && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md border border-[#38bdf8]/75 bg-[#0d2236]/95 text-[11px] sm:text-xs text-[#e0f2fe] shadow-[0_0_14px_rgba(56,189,248,0.26)]">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Lightbulb className="w-3.5 h-3.5 text-[#facc15] shrink-0 animate-pulse" />
+                <span className="truncate">
+                  <strong className="text-[#7dd3fc]">小羊【{lambHint.lambName}】靈感：</strong>
+                  卡池可組「
+                  <strong className="text-[#fef08a] text-sm font-black mx-0.5">
+                    {lambHint.firstChar}
+                  </strong>
+                  …」開頭的 <strong className="font-mono">{lambHint.wordLength}</strong> 字詞
+                  {lambHint.hitsWeakness && (
+                    <span className="ml-1.5 text-[#facc15] font-bold">· 命中弱點</span>
+                  )}
+                  {lambHint.isBible && (
+                    <span className="ml-1.5 text-[#fde047] font-bold">· 聖經詞</span>
+                  )}
+                </span>
+              </div>
+              <span className="font-mono tabular-nums text-[10px] text-[#93c5fd] shrink-0">
+                {Math.max(1, Math.ceil((lambHint.expiresAt - Date.now()) / 1000))}s
+              </span>
+            </div>
+          )}
+
+          {/* Compact Boss Pool Mechanic Alert Strip (Lava Tiles / Silenced Symbol / Absorbed Flash) */}
+          {(myHeatedTiles.length > 0 || silencedSymbol || recentAbsorbedSymbol) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px]">
+              {myHeatedTiles.length > 0 && (
+                <div className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[#f97316]/70 bg-[#2d1209]/90 text-[#fed7aa]">
+                  <Flame className="w-3 h-3 text-[#fb923c] shrink-0" />
+                  <span className="truncate">
+                    <strong className="text-[#ffedd5]">
+                      過熱熔岩「{myHeatedTiles.map((h) => h.symbol).join('、')}」
+                    </strong>
+                    ：趁熱組詞傷害 +30%・破盾 +1，逾時自爆
+                  </span>
+                </div>
+              )}
+              {silencedSymbol && (
+                <div className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[#a855f7]/70 bg-[#1e1030]/90 text-[#e9d5ff]">
+                  <Lock className="w-3 h-3 text-[#c084fc] shrink-0" />
+                  <span className="truncate">
+                    <strong className="text-[#f5d0fe]">失語靜默「{silencedSymbol}」</strong>
+                    ：暫時封鎖，避開組詞額外 +1 能或破盾解除
+                  </span>
+                </div>
+              )}
+              {recentAbsorbedSymbol && (
+                <div className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[#fb7185]/80 bg-[#321020]/95 text-[#fecdd3] animate-pulse">
+                  <AlertCircle className="w-3 h-3 text-[#fb7185] shrink-0" />
+                  <span className="truncate">
+                    <strong className="text-white">
+                      注音「{recentAbsorbedSymbol}」已被星界巨像吸收！
+                    </strong>
+                    持續打詞可重新解鎖新注音
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* TOP COMPOSER & HYBRID CANDIDATE STRIP (Pool Mode) OR Classic Input (Keyboard Mode) */}
           {inputMode === 'pool' ? (
             <div className="space-y-1.5">
@@ -725,9 +892,11 @@ export function ZhuyinPoolPanel({
                 )}
                 {!hasPoolBuffer && (
                   <span className="text-[11px] text-[#64748b] truncate select-none">
-                    {disabled
-                      ? '戰鬥結束或角色已陣亡'
-                      : '點擊下方注音與聲調拼詞（可連拼選同音詞或逐字點選）'}
+                    {revivingTargetName
+                      ? `正在長按復活【${revivingTargetName}】，放開即可恢復輸入注音…`
+                      : disabled
+                        ? '戰鬥結束或角色已陣亡'
+                        : '點擊下方注音與聲調拼詞（可連拼選同音詞或逐字點選）'}
                   </span>
                 )}
                 {(loadingCandidates || submittingWord) && (
@@ -979,9 +1148,11 @@ export function ZhuyinPoolPanel({
                       }
                     }}
                     placeholder={
-                      disabled
-                        ? '戰鬥結束或角色已陣亡'
-                        : '直接輸入繁中詞語、聖經詞或成語，按 Enter 集能破盾…'
+                      revivingTargetName
+                        ? `正在長按復活【${revivingTargetName}】，放開即可恢復輸入…`
+                        : disabled
+                          ? '戰鬥結束或角色已陣亡'
+                          : '直接輸入繁中詞語、聖經詞或成語，按 Enter 集能破盾…'
                     }
                     autoFocus
                     className={`w-full h-9 px-3 pr-8 rounded-md border text-base sm:text-sm font-semibold text-[#f3efe6] placeholder:text-[#64748b] placeholder:text-xs placeholder:font-normal focus:outline-none disabled:opacity-45 transition-colors ${
