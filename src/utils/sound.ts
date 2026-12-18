@@ -93,10 +93,15 @@ class RetroSoundEngine {
   }
 
   public playAttackHit(isWeak = false) {
-    this.tone(180, 0.13, 'sawtooth', 0.14, 0, 62);
+    // Punchy sub-bass thump + crisp percussive impact snap
+    this.tone(155, 0.14, 'sine', isWeak ? 0.2 : 0.16, 0, 44);
+    this.tone(210, 0.12, 'sawtooth', 0.13, 0, 58);
+    this.noiseBurst(0.085, isWeak ? 0.15 : 0.11, 0, 'bandpass', 1900, 420);
     if (isWeak) {
-      this.tone(740, 0.11, 'square', 0.08, 0.04);
-      this.tone(1108.73, 0.16, 'triangle', 0.1, 0.09);
+      // Crystalline weakness-crack overtone chime
+      this.tone(783.99, 0.12, 'square', 0.085, 0.032);
+      this.tone(1174.66, 0.16, 'triangle', 0.11, 0.068);
+      this.tone(1567.98, 0.2, 'sine', 0.075, 0.105);
     }
   }
 
@@ -105,10 +110,14 @@ class RetroSoundEngine {
   }
 
   public playBreakShatter() {
-    this.tone(220, 0.24, 'sawtooth', 0.16, 0, 55);
-    this.tone(880, 0.1, 'square', 0.1, 0.03, 1320);
-    this.tone(1174.66, 0.14, 'triangle', 0.12, 0.09);
-    this.tone(1760, 0.26, 'triangle', 0.11, 0.15);
+    // Brief low-end vacuum drop -> explosive glass/crystal shield shatter chord!
+    this.tone(110, 0.08, 'sine', 0.16, 0, 48);
+    this.noiseBurst(0.24, 0.15, 0.045, 'highpass', 3600, 1100);
+    this.tone(220, 0.26, 'sawtooth', 0.16, 0.045, 52);
+    this.tone(880, 0.12, 'square', 0.1, 0.055, 1320);
+    this.tone(1174.66, 0.16, 'triangle', 0.12, 0.1);
+    this.tone(1760, 0.28, 'triangle', 0.11, 0.15);
+    this.tone(2349.32, 0.22, 'sine', 0.07, 0.18);
   }
 
   public playBreak() {
@@ -448,6 +457,282 @@ class RetroSoundEngine {
     this.tone(1179.5, 0.82, 'sine', 0.04, 0.49);
     this.tone(1479.98, 0.72, 'sine', 0.042, 0.54);
     this.tone(1760.0, 0.78, 'sine', 0.045, 0.58);
+  }
+
+  /** Sizzling magma ignition whoosh when Boss lights an overheated Zhuyin tile */
+  public playLavaIgnite() {
+    this.noiseBurst(0.24, 0.11, 0, 'bandpass', 520, 2100);
+    this.tone(140, 0.22, 'sawtooth', 0.08, 0, 260);
+    this.tone(320, 0.15, 'triangle', 0.06, 0.05, 580);
+  }
+
+  /** Blazing molten forge strike when player consumes an overheated tile in a word */
+  public playLavaConsume() {
+    this.noiseBurst(0.18, 0.1, 0, 'bandpass', 1800, 520);
+    this.tone(220, 0.16, 'sawtooth', 0.09, 0, 440);
+    this.tone(659.25, 0.16, 'triangle', 0.11, 0.03, 987.77);
+    this.tone(1318.51, 0.22, 'sine', 0.08, 0.07);
+  }
+
+  /** Heavy volcanic detonation boom + crackling ember shatter when an overheated tile explodes */
+  public playLavaExplosion() {
+    // Sub-bass shockwave punch
+    this.tone(115, 0.46, 'sine', 0.24, 0, 26);
+    this.tone(175, 0.34, 'sawtooth', 0.15, 0, 42);
+    // Wide volcanic blast roar
+    this.noiseBurst(0.42, 0.2, 0, 'lowpass', 1650, 120);
+    // High-frequency shrapnel crackle tail
+    this.noiseBurst(0.26, 0.11, 0.06, 'bandpass', 2800, 620);
+    this.noiseBurst(0.2, 0.08, 0.16, 'highpass', 3200, 1400);
+  }
+
+  /** Eerie cosmic gravity-well vacuum pull -> rising astral siphon -> singularity gulp */
+  public playAstralDevour() {
+    // 1. Tile rip-out crackle + vacuum inhale
+    this.noiseBurst(0.32, 0.11, 0, 'bandpass', 420, 2200);
+    this.tone(240, 0.36, 'sawtooth', 0.08, 0, 620);
+    // 2. Swirling rising gravitational siphon hum (0.18s -> 0.98s)
+    this.tone(185, 0.78, 'sine', 0.11, 0.14, 740);
+    this.tone(370, 0.72, 'triangle', 0.075, 0.22, 1180);
+    this.noiseBurst(0.68, 0.085, 0.22, 'bandpass', 680, 2900);
+    // 3. Boss singularity gulp implosion at ~1.02s
+    this.tone(150, 0.38, 'sine', 0.21, 0.96, 36);
+    this.tone(880, 0.24, 'triangle', 0.09, 0.98, 220);
+    this.noiseBurst(0.28, 0.14, 0.97, 'lowpass', 1900, 160);
+  }
+
+  /** Cinematic Boss Finisher slow-mo bass boom + shimmering celestial dissolution chord */
+  public playFinisherSlowMo() {
+    this.tone(92, 0.72, 'sine', 0.26, 0, 28);
+    this.tone(146.83, 0.52, 'sawtooth', 0.14, 0, 44);
+    this.noiseBurst(0.55, 0.18, 0.02, 'lowpass', 2200, 140);
+    const notes = [587.33, 880, 1174.66, 1760, 2349.32];
+    notes.forEach((f, idx) => {
+      this.tone(f, 0.56, 'triangle', 0.075, 0.12 + idx * 0.055);
+    });
+  }
+
+  /** Crisp pentatonic harmonic chime scaling upward with consecutive WORD COMBO hits */
+  public playComboTick(combo: number) {
+    if (combo < 2) return;
+    const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98];
+    const idx = Math.min(scale.length - 1, Math.max(0, combo - 2));
+    const freq = scale[idx];
+    this.tone(freq, 0.14, 'triangle', 0.07, 0);
+    if (combo >= 5) {
+      this.tone(freq * 1.5, 0.18, 'sine', 0.055, 0.03);
+    }
+  }
+
+  /** Punchy Lamb Headbutt Shield-Bonk: zippy charge whoosh -> heavy sub-bass BONK! -> crystal shield crack */
+  public playLambBonk(didBreak: boolean) {
+    // 1. Zippy charge dash whistle (0 -> 95ms)
+    this.tone(360, 0.095, 'triangle', 0.09, 0, 820);
+    this.noiseBurst(0.09, 0.06, 0, 'bandpass', 900, 2600);
+    // 2. Heavy comical-epic BONK sub-bass slam at 95ms
+    this.tone(145, 0.24, 'sine', didBreak ? 0.26 : 0.21, 0.09, 36);
+    this.tone(240, 0.16, 'sawtooth', 0.12, 0.09, 68);
+    this.noiseBurst(0.18, 0.14, 0.09, 'lowpass', 1500, 220);
+    // 3. Crisp metallic shield-crack chime ring
+    this.tone(1174.66, 0.22, 'triangle', 0.11, 0.11, 880);
+    this.tone(1760, 0.26, 'sine', 0.09, 0.13);
+    if (didBreak) {
+      this.tone(2349.32, 0.34, 'sine', 0.09, 0.16);
+    }
+  }
+
+  /** Atmospheric Boss Territory entrance drone + echoing footsteps walking into the lair */
+  public playTerritoryEnter(stageId: string) {
+    // Two heavy reverberant footsteps entering the Boss chamber
+    this.tone(86, 0.16, 'sine', 0.15, 0.06, 42);
+    this.noiseBurst(0.11, 0.055, 0.06, 'lowpass', 420, 120);
+    this.tone(82, 0.18, 'sine', 0.17, 0.44, 38);
+    this.noiseBurst(0.12, 0.06, 0.44, 'lowpass', 380, 110);
+
+    // Biome-tuned ominous territory atmosphere swell
+    if (stageId === 'ember_ruins') {
+      this.tone(68, 1.05, 'sawtooth', 0.085, 0.1, 54);
+      this.noiseBurst(0.95, 0.075, 0.12, 'bandpass', 240, 720);
+    } else if (stageId === 'babel_abyss') {
+      this.tone(55, 1.2, 'sawtooth', 0.1, 0.08, 36);
+      this.tone(116.54, 1.05, 'triangle', 0.065, 0.2, 82.41);
+      this.noiseBurst(1.0, 0.07, 0.1, 'bandpass', 520, 180);
+    } else if (stageId === 'astral_sanctum') {
+      this.tone(110, 1.1, 'sine', 0.1, 0.08, 146.83);
+      this.tone(659.25, 0.9, 'sine', 0.05, 0.25);
+      this.tone(987.77, 0.85, 'triangle', 0.04, 0.42);
+    } else {
+      // Ancient forest misty horn & deep wood creak
+      this.tone(98, 1.05, 'triangle', 0.1, 0.08, 73.42);
+      this.noiseBurst(0.85, 0.06, 0.15, 'bandpass', 620, 260);
+    }
+  }
+
+  /** Spine-tingling multi-layered Boss Roar tailored to each Boss archetype */
+  public playBossRoar(monsterKey: string) {
+    if (monsterKey === 'ember_drake') {
+      // Thunderous volcanic dragon roar
+      this.tone(168, 0.72, 'sawtooth', 0.18, 0, 52);
+      this.tone(112, 0.82, 'square', 0.12, 0.04, 38);
+      this.tone(252, 0.48, 'sawtooth', 0.11, 0.02, 92);
+      this.noiseBurst(0.76, 0.2, 0, 'bandpass', 1100, 220);
+    } else if (monsterKey === 'babel_leviathan') {
+      // Dimensional abyssal void shriek + earth-rending sub-bass tear
+      this.tone(72, 0.92, 'sawtooth', 0.2, 0, 28);
+      this.tone(420, 0.65, 'sawtooth', 0.11, 0.03, 125);
+      this.tone(622.25, 0.55, 'triangle', 0.08, 0.08, 185);
+      this.noiseBurst(0.82, 0.19, 0.02, 'bandpass', 2400, 190);
+    } else if (monsterKey === 'astral_archon') {
+      // Resonant celestial judgment horn & brass dissonance
+      this.tone(110, 0.88, 'sawtooth', 0.15, 0, 82.41);
+      this.tone(220, 0.78, 'triangle', 0.12, 0.04, 207.65);
+      this.tone(587.33, 0.7, 'sine', 0.08, 0.06, 554.37);
+      this.noiseBurst(0.55, 0.12, 0.04, 'highpass', 1400, 480);
+    } else {
+      // Ancient Treant earth-shaking bellow
+      this.tone(118, 0.78, 'sawtooth', 0.17, 0, 46);
+      this.tone(78, 0.84, 'sine', 0.22, 0, 32);
+      this.noiseBurst(0.68, 0.17, 0.02, 'lowpass', 880, 130);
+    }
+  }
+
+  /** Heavy fullscreen 3 -> 2 -> 1 war-taiko & rising metallic countdown chime */
+  public playCountdownTick(step: 3 | 2 | 1) {
+    const pitchMap: Record<3 | 2 | 1, number> = {
+      3: 440,
+      2: 554.37,
+      1: 659.25,
+    };
+    const freq = pitchMap[step];
+    const intensity = step === 1 ? 1.2 : step === 2 ? 1.08 : 1;
+    // Deep war-taiko drum slam
+    this.tone(115, 0.26, 'sine', 0.22 * intensity, 0, 38);
+    this.noiseBurst(0.14, 0.11 * intensity, 0, 'lowpass', 1200, 220);
+    // Crisp metallic brass chime
+    this.tone(freq, 0.34, 'triangle', 0.13 * intensity, 0.01);
+    this.tone(freq * 2, 0.28, 'sine', 0.075 * intensity, 0.02);
+  }
+
+  /** Explosive battle-start FIGHT! gong + blade-unsheathe shimmer + triumphant chord */
+  public playBattleStartGo() {
+    // Sub-bass gong impact
+    this.tone(130.81, 0.62, 'sine', 0.26, 0, 42);
+    this.noiseBurst(0.42, 0.18, 0, 'bandpass', 2200, 320);
+    // Sword-unsheathe metallic flash
+    this.noiseBurst(0.18, 0.12, 0.02, 'highpass', 3600, 1400);
+    // Heroic bright D-major / A-major battle-cry brass chord
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((f, idx) => {
+      this.tone(f, 0.52, 'sawtooth', 0.075, idx * 0.022);
+      this.tone(f, 0.56, 'triangle', 0.085, idx * 0.022);
+    });
+  }
+
+  /** Rising crystalline chime when locking a syllable tone (escalates with word length!) */
+  public playToneLock(syllableIdx = 0) {
+    const scale = [587.33, 659.25, 783.99, 880.0, 1046.5];
+    const freq = scale[Math.min(scale.length - 1, Math.max(0, syllableIdx))];
+    this.tone(freq, 0.085, 'triangle', 0.095, 0);
+    this.tone(freq * 1.5, 0.11, 'sine', 0.055, 0.025);
+  }
+
+  /** Tactile cast impulse when triggering a Job Skill or Ultimate button */
+  public playSkillCast(isUltimate = false) {
+    if (isUltimate) {
+      this.tone(196, 0.24, 'sawtooth', 0.15, 0, 392);
+      this.tone(587.33, 0.22, 'triangle', 0.12, 0.03, 1174.66);
+      this.noiseBurst(0.18, 0.11, 0.02, 'highpass', 2400, 900);
+    } else {
+      this.tone(329.63, 0.12, 'triangle', 0.12, 0, 659.25);
+      this.tone(783.99, 0.14, 'sine', 0.075, 0.035);
+    }
+  }
+
+  /** Distinct multiplayer SOS distress beacon or friendly tactical callout chime */
+  public playSosPing(isUrgent = false) {
+    if (isUrgent) {
+      // Urgent dual-pulse crimson beacon chime (SOS / direct callout)
+      this.tone(880, 0.12, 'triangle', 0.13, 0);
+      this.tone(1174.66, 0.14, 'sine', 0.11, 0.08);
+      this.tone(880, 0.12, 'triangle', 0.13, 0.2);
+      this.tone(1318.51, 0.18, 'sine', 0.12, 0.28);
+    } else {
+      // Crisp friendly tactical ping double-chirp
+      this.tone(659.25, 0.09, 'triangle', 0.1, 0);
+      this.tone(987.77, 0.13, 'sine', 0.095, 0.07);
+    }
+  }
+
+  /** Joyful sparkling chime when sending or receiving a teammate praise reaction */
+  public playPraiseChime(kind: 'nice' | 'carry' | 'thanks' = 'nice') {
+    if (kind === 'carry') {
+      // Upbeat heroic triple sparkle (G5 -> B5 -> D6 -> G6)
+      this.tone(783.99, 0.1, 'triangle', 0.095, 0);
+      this.tone(987.77, 0.11, 'triangle', 0.1, 0.055);
+      this.tone(1174.66, 0.14, 'sine', 0.1, 0.11);
+      this.tone(1567.98, 0.22, 'sine', 0.085, 0.165);
+      return;
+    }
+    if (kind === 'thanks') {
+      // Warm gentle heart-bell cadence (E5 -> G#5 -> B5)
+      this.tone(659.25, 0.12, 'sine', 0.095, 0);
+      this.tone(830.61, 0.14, 'triangle', 0.095, 0.065);
+      this.tone(987.77, 0.2, 'sine', 0.09, 0.13);
+      return;
+    }
+    // Crisp golden thumbs-up chime (C6 -> E6 -> G6)
+    this.tone(1046.5, 0.09, 'triangle', 0.09, 0);
+    this.tone(1318.51, 0.13, 'sine', 0.095, 0.055);
+    this.tone(1567.98, 0.18, 'sine', 0.075, 0.11);
+  }
+
+  /** Soaring HD-2D harmonic resonance burst when multiplayer teammates trigger a Team Synergy Chain */
+  public playSynergyChain(chainCount: number) {
+    const tier = Math.max(2, Math.min(4, chainCount));
+    // Punchy unified low resonance pulse
+    this.tone(146.83, 0.34, 'sine', tier >= 4 ? 0.22 : 0.17, 0, 73.42);
+    this.noiseBurst(0.2, 0.1, 0.02, 'bandpass', 1400, 3200);
+
+    // Ascending twin-voice harmonic fanfare scaling with chain tier
+    const notes =
+      tier >= 4
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+        : tier === 3
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+          : [523.25, 659.25, 783.99, 1046.5];
+
+    notes.forEach((freq, idx) => {
+      const delay = idx * 0.042;
+      this.tone(freq, idx === notes.length - 1 ? 0.38 : 0.15, 'triangle', 0.105, delay);
+      this.tone(freq * 1.5, idx === notes.length - 1 ? 0.32 : 0.11, 'sine', 0.05, delay + 0.015);
+    });
+
+    if (tier >= 3) {
+      // Shimmering orchestral swell for 3x+ chain
+      this.symphonyVoice({
+        freq: 523.25,
+        duration: 0.72,
+        delay: 0.08,
+        type: 'triangle',
+        gainPeak: 0.075,
+        attack: 0.08,
+        filterStartHz: 900,
+        filterPeakHz: 2800,
+        filterEndHz: 1100,
+      });
+      this.symphonyVoice({
+        freq: 783.99,
+        duration: 0.78,
+        delay: 0.1,
+        type: 'sawtooth',
+        detuneCents: 4,
+        gainPeak: 0.05,
+        attack: 0.09,
+        filterStartHz: 850,
+        filterPeakHz: 2600,
+        filterEndHz: 1000,
+      });
+    }
   }
 }
 

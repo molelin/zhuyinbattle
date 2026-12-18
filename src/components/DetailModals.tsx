@@ -19,12 +19,14 @@ export const PVP_STAGE_TAGS: Record<StageId, string> = {
   ancient_forest: '古林螢火對決',
   ember_ruins: '熔岩神殿交鋒',
   astral_sanctum: '星輝穹頂決戰',
+  babel_abyss: '巴別深淵終極戰',
 };
 
 const PVP_STAGE_NOTES: Record<StageId, string> = {
   ancient_forest: '迷霧古木間的 3 分鐘即時對決，晨曦薄霧與林間螢火隨戰況推移。',
   ember_ruins: '灼熱熔岩神殿中的正面交鋒，餘燼與熱風在決戰時刻席捲全場。',
   astral_sanctum: '星輝穹頂下的頂尖競技場，極光與星雨見證最強符文旅人。',
+  babel_abyss: '崩裂巴別塔底的虛空競技場，深淵紫焰與黃金符文見證巔峰對決。',
 };
 
 export function getJobPassiveLabel(
@@ -231,6 +233,7 @@ interface StageDetailModalProps {
   partySize?: number;
   isSelected?: boolean;
   disabledSelect?: boolean;
+  lockedReason?: string;
   onSelect?: (stageId: StageId) => void;
   onClose: () => void;
 }
@@ -241,6 +244,7 @@ export function StageDetailModal({
   partySize = 1,
   isSelected = false,
   disabledSelect = false,
+  lockedReason,
   onSelect,
   onClose,
 }: StageDetailModalProps) {
@@ -336,10 +340,14 @@ export function StageDetailModal({
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs font-mono tabular-nums text-[#cbd5e1]">
                 <div>血量：{preview.maxHp.toLocaleString()}</div>
                 <div>攻擊：{preview.atk}</div>
-                <div>護盾：{preview.phase1Shields} → 二階 {preview.phase2Shields}</div>
+                <div>
+                  護盾：{preview.phase1Shields} → 二階 {preview.phase2Shields}
+                  {preview.phase3Shields ? ` → 三階 ${preview.phase3Shields}` : ''}
+                </div>
                 <div>攻速：每 {preview.phase1AttackIntervalSec}s</div>
                 <div className="col-span-2 text-[#fde68a]">
-                  破防定身窗口：{(preview.scaling.breakDurationMs / 1000).toFixed(1)} 秒 · 限時 4 分鐘
+                  破防定身窗口：{(preview.scaling.breakDurationMs / 1000).toFixed(1)} 秒 · 限時{' '}
+                  {stage.id === 'babel_abyss' ? '5' : '4'} 分鐘
                 </div>
               </div>
               {stage.signatureMechanics.length > 0 && (
@@ -370,6 +378,9 @@ export function StageDetailModal({
           )}
 
           <div className="flex items-center justify-end gap-2.5">
+            {lockedReason && (
+              <span className="text-xs text-[#e879f9] mr-auto">{lockedReason}</span>
+            )}
             <button
               type="button"
               onClick={() => {

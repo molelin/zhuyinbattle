@@ -1,9 +1,11 @@
 import { useState, type CSSProperties } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Check, Copy, Image as ImageIcon, RotateCcw } from 'lucide-react';
 import { getTitleDef } from '../shared/achievements.ts';
 import { JOBS } from '../shared/jobs.ts';
 import type { BattleMvpSummary, BattleState } from '../shared/types.ts';
+import { buildPartyTextRecap, copyTextResilient } from '../utils/battleReportPoster.ts';
 import { sound } from '../utils/sound.ts';
+import { BattleReportShareModal } from './BattleReportShareModal.tsx';
 import { MvpAnalyticsCharts } from './MvpAnalyticsCharts.tsx';
 import { HeroPixelSprite } from './PixelSprites.tsx';
 
@@ -248,6 +250,8 @@ export function MvpVictorySpotlight({
   myCombatantId,
 }: MvpVictorySpotlightProps) {
   const [replayKey, setReplayKey] = useState(0);
+  const [showPosterModal, setShowPosterModal] = useState(false);
+  const [copiedTextRecap, setCopiedTextRecap] = useState(false);
 
   const mvpJob = mvpSummary.jobId ? JOBS[mvpSummary.jobId] : null;
   const mvpTitle = getTitleDef(mvpSummary.titleId);
@@ -618,6 +622,52 @@ export function MvpVictorySpotlight({
             </div>
           </div>
         </div>
+
+        {/* One-Click Battle Report Poster & Party Text Recap Share Bar */}
+        <div className="relative z-10 flex flex-wrap items-center gap-2 pt-1.5 border-t border-[#e0b354]/20">
+          <button
+            type="button"
+            onClick={() => {
+              sound.playConfirm();
+              setShowPosterModal(true);
+            }}
+            className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-md bg-gradient-to-r from-[#d4a23c] via-[#e6bc61] to-[#d4a23c] text-[#11131a] text-xs sm:text-sm font-black hover:brightness-110 shadow-[0_0_18px_rgba(224,179,84,0.32)] active:scale-[0.98] transition-all cursor-pointer"
+          >
+            <ImageIcon className="w-4 h-4 shrink-0" />
+            <span>一鍵產生 MVP 戰報圖卡</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const text = buildPartyTextRecap(battle, mvpSummary);
+              void copyTextResilient(text).then((ok) => {
+                if (ok) {
+                  sound.playConfirm();
+                  setCopiedTextRecap(true);
+                  window.setTimeout(() => setCopiedTextRecap(false), 2000);
+                }
+              });
+            }}
+            className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3.5 rounded-md border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              copiedTextRecap
+                ? 'bg-[#0e2a21] border-[#34d399] text-[#a7f3d0]'
+                : 'bg-[#151b2b] border-[#e0b354]/55 text-[#fde68a] hover:bg-[#1e263b]'
+            }`}
+          >
+            {copiedTextRecap ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#34d399]" />
+                <span>已複製文字戰報！</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>複製文字戰報</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* ANIMATED CHARTS (RADAR + WORD MIX DONUT + CONTRIBUTION BARS) & CREATIVE AWARDS WALL */}
@@ -627,6 +677,15 @@ export function MvpVictorySpotlight({
         myCombatantId={myCombatantId}
         replayKey={replayKey}
       />
+
+      {showPosterModal && (
+        <BattleReportShareModal
+          battle={battle}
+          mvpSummary={mvpSummary}
+          myCombatantId={myCombatantId}
+          onClose={() => setShowPosterModal(false)}
+        />
+      )}
     </div>
   );
 }

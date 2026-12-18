@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { JobId } from '../shared/types.ts';
 import { useChromaKeyedCombatVfx } from '../utils/chromaKeyVfx.ts';
 import type { CombatVfxAssetKey } from '../utils/stageAssets.ts';
@@ -37,6 +37,7 @@ export function ChromaCombatVfxImg({
       src={url}
       alt={alt}
       draggable={false}
+      referrerPolicy="no-referrer"
       className={`pixel-art object-contain select-none pointer-events-none ${className}`}
       style={{ imageRendering: 'pixelated', ...style }}
     />
@@ -353,12 +354,15 @@ export function UnitHitReactionOverlay({
   monsterKey?: string;
   facing: 'left' | 'right';
 }) {
+  const [barrierFailed, setBarrierFailed] = useState(false);
+  const aegisBarrierUrl = useChromaKeyedCombatVfx('aegis_barrier');
+
   // 1. Guard / Invincible Deflect Ripple
   if (reaction.kind === 'guard') {
     const isInv = Boolean(reaction.isInvincible);
     const primary = isInv ? '#fde047' : '#34d399';
     const secondary = isInv ? '#fef9c3' : '#a7f3d0';
-    const shieldSide = facing === 'right' ? 'right-[-12px]' : 'left-[-12px]';
+    const shieldSide = facing === 'right' ? 'right-[-16px]' : 'left-[-16px]';
     const deflectSparks: DebrisSpec[] = [
       { x: `${facing === 'right' ? 30 : -30}px`, y: '-32px', rot: '30deg', size: 8, delay: 0, color: primary, shape: 'spark' },
       { x: `${facing === 'right' ? 42 : -42}px`, y: '0px', rot: '88deg', size: 8, delay: 25, color: secondary, shape: 'spark' },
@@ -368,22 +372,41 @@ export function UnitHitReactionOverlay({
 
     return (
       <div key={reaction.timestamp} className="absolute inset-0 pointer-events-none z-30">
-        {/* Directional Hexagonal Deflect Barrier */}
+        {/* Directional HD-2D Crystalline Hexagonal Deflect Barrier */}
         <div className={`absolute top-1/2 -translate-y-1/2 ${shieldSide} animate-guard-ripple`}>
-          <svg width={isBoss ? 110 : 72} height={isBoss ? 110 : 72} viewBox="0 0 72 72" fill="none">
-            <polygon
-              points="36,4 62,19 62,53 36,68 10,53 10,19"
-              fill={isInv ? 'rgba(250,204,21,0.22)' : 'rgba(52,211,153,0.2)'}
-              stroke={primary}
-              strokeWidth="3.2"
+          {aegisBarrierUrl && !barrierFailed ? (
+            <img
+              src={aegisBarrierUrl}
+              alt={isInv ? '聖城無敵格擋結界' : '護盾彈開結界'}
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={() => setBarrierFailed(true)}
+              className={`pixel-art object-contain select-none pointer-events-none ${
+                isBoss ? 'w-28 h-28 sm:w-32 sm:h-32' : 'w-20 h-20 sm:w-24 sm:h-24'
+              }`}
+              style={{
+                imageRendering: 'pixelated',
+                filter: isInv
+                  ? 'hue-rotate(-95deg) saturate(1.25) brightness(1.18) drop-shadow(0 0 22px rgba(250,204,21,0.95))'
+                  : 'drop-shadow(0 0 18px rgba(52,211,153,0.9))',
+              }}
             />
-            <polygon
-              points="36,13 54,23 54,49 36,59 18,49 18,23"
-              stroke={secondary}
-              strokeWidth="1.8"
-              strokeDasharray="6 4"
-            />
-          </svg>
+          ) : (
+            <svg width={isBoss ? 110 : 72} height={isBoss ? 110 : 72} viewBox="0 0 72 72" fill="none">
+              <polygon
+                points="36,4 62,19 62,53 36,68 10,53 10,19"
+                fill={isInv ? 'rgba(250,204,21,0.22)' : 'rgba(52,211,153,0.2)'}
+                stroke={primary}
+                strokeWidth="3.2"
+              />
+              <polygon
+                points="36,13 54,23 54,49 36,59 18,49 18,23"
+                stroke={secondary}
+                strokeWidth="1.8"
+                strokeDasharray="6 4"
+              />
+            </svg>
+          )}
         </div>
         {deflectSparks.map(renderDebrisPiece)}
         {/* Explicit Non-Color Guard Cue */}

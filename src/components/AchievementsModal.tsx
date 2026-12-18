@@ -15,6 +15,7 @@ import {
   type PoolSkinId,
 } from '../shared/achievements.ts';
 import { sound } from '../utils/sound.ts';
+import { isAbyssUnlocked, loadRescuedLambs } from '../utils/storage.ts';
 
 export type AchievementsTab = 'achievements' | 'titles' | 'skins';
 
@@ -43,6 +44,33 @@ export function AchievementsModal({
 
   const { profile, unlockedTitleIds, unlockedSkinIds, equipTitle, equipPoolSkin } = achievements;
   const unlockedAchSet = useMemo(() => new Set(profile.unlockedIds), [profile.unlockedIds]);
+  const abyssRevealed = useMemo(
+    () =>
+      isAbyssUnlocked(loadRescuedLambs()) ||
+      unlockedAchSet.has('clear_abyss') ||
+      profile.stats.clearedStages.includes('babel_abyss'),
+    [unlockedAchSet, profile.stats.clearedStages],
+  );
+
+  const visibleAchievements = useMemo(
+    () =>
+      abyssRevealed ? ACHIEVEMENTS : ACHIEVEMENTS.filter((a) => a.id !== 'clear_abyss'),
+    [abyssRevealed],
+  );
+  const visibleTitles = useMemo(
+    () =>
+      abyssRevealed
+        ? TRAVELER_TITLE_LIST
+        : TRAVELER_TITLE_LIST.filter((t) => t.id !== 'abyss_breaker'),
+    [abyssRevealed],
+  );
+  const visibleSkins = useMemo(
+    () =>
+      abyssRevealed
+        ? ZHUYIN_POOL_SKIN_LIST
+        : ZHUYIN_POOL_SKIN_LIST.filter((s) => s.id !== 'babel_abyss'),
+    [abyssRevealed],
+  );
 
   const equippedTitle = getTitleDef(profile.equippedTitleId);
   const previewSkin = getPoolSkinTheme(previewSkinId);
@@ -52,15 +80,16 @@ export function AchievementsModal({
   const filteredAchievements = useMemo(() => {
     const list =
       categoryFilter === 'all'
-        ? ACHIEVEMENTS
-        : ACHIEVEMENTS.filter((a) => a.category === categoryFilter);
-    // Show unlocked first or keep logical order with completion ratio
+        ? visibleAchievements
+        : visibleAchievements.filter((a) => a.category === categoryFilter);
     return list;
-  }, [categoryFilter]);
+  }, [categoryFilter, visibleAchievements]);
 
-  const unlockedCount = profile.unlockedIds.length;
-  const totalCount = ACHIEVEMENTS.length;
-  const completionPct = Math.round((unlockedCount / totalCount) * 100);
+  const unlockedCount = visibleAchievements.filter((a) => unlockedAchSet.has(a.id)).length;
+  const totalCount = visibleAchievements.length;
+  const completionPct = Math.round((unlockedCount / Math.max(1, totalCount)) * 100);
+  const visibleUnlockedTitles = visibleTitles.filter((t) => unlockedTitleIds.has(t.id)).length;
+  const visibleUnlockedSkins = visibleSkins.filter((s) => unlockedSkinIds.has(s.id)).length;
 
   return (
     <div
@@ -86,11 +115,11 @@ export function AchievementsModal({
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                稀有頭銜 <strong className="text-[#f3efe6]">{unlockedTitleIds.size}/{TRAVELER_TITLE_LIST.length}</strong>
+                稀有頭銜 <strong className="text-[#f3efe6]">{visibleUnlockedTitles}/{visibleTitles.length}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                卡池外觀 <strong className="text-[#f3efe6]">{unlockedSkinIds.size}/{ZHUYIN_POOL_SKIN_LIST.length}</strong>
+                卡池外觀 <strong className="text-[#f3efe6]">{visibleUnlockedSkins}/{visibleSkins.length}</strong>
               </span>
             </div>
           </div>
@@ -167,7 +196,7 @@ export function AchievementsModal({
                 <div>
                   <div className="text-[11px] text-[#94a3b8] font-sans">已征服章節</div>
                   <div className="text-lg font-bold text-[#34d399] mt-0.5">
-                    {profile.stats.clearedStages.length} / 3
+                    {profile.stats.clearedStages.length} / {abyssRevealed ? 4 : 3}
                   </div>
                 </div>
                 <div className="col-span-2 sm:col-span-1">
@@ -392,7 +421,7 @@ export function AchievementsModal({
                 </div>
 
                 <div className="text-right text-xs font-mono tabular-nums text-[#cbd5e1]">
-                  <div>已收藏 {unlockedTitleIds.size} / {TRAVELER_TITLE_LIST.length}</div>
+                  <div>已收藏 {visibleUnlockedTitles} / {visibleTitles.length}</div>
                   <div className={`mt-0.5 font-sans font-semibold ${RARITY_META[equippedTitle.rarity].textClass}`}>
                     品階：{RARITY_META[equippedTitle.rarity].label}
                   </div>
@@ -400,7 +429,7 @@ export function AchievementsModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {TRAVELER_TITLE_LIST.map((title) => {
+                {visibleTitles.map((title) => {
                   const unlocked = unlockedTitleIds.has(title.id);
                   const equipped = profile.equippedTitleId === title.id;
                   const rarity = RARITY_META[title.rarity];
@@ -605,9 +634,9 @@ export function AchievementsModal({
                 </div>
               </div>
 
-              {/* 6-Skin Collection Grid */}
+              {/* Skin Collection Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {ZHUYIN_POOL_SKIN_LIST.map((skin) => {
+                {visibleSkins.map((skin) => {
                   const unlocked = unlockedSkinIds.has(skin.id);
                   const equipped = profile.equippedPoolSkinId === skin.id;
                   const inspecting = previewSkinId === skin.id;

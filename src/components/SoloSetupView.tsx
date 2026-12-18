@@ -6,14 +6,16 @@ import {
   type PoolSkinId,
   type TravelerTitleId,
 } from '../shared/achievements.ts';
-import { JOB_LIST, STAGE_LIST } from '../shared/jobs.ts';
+import { JOB_LIST } from '../shared/jobs.ts';
+import { LAMB_STAGE_ORDER } from '../shared/lambPets.ts';
 import type {
   DictionarySettings,
   JobId,
+  LambStageId,
   StageId,
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
-import { loadRescuedLambs, type RescuedLambProgress } from '../utils/storage.ts';
+import { isAbyssUnlocked, loadRescuedLambs, type RescuedLambProgress } from '../utils/storage.ts';
 import { AdventureChapterSelector } from './AdventureChapterSelector.tsx';
 import { JOB_CORE_TAGS, JobDetailModal } from './DetailModals.tsx';
 import { Hd2dAvatarButton } from './Hd2dAvatarButton.tsx';
@@ -53,8 +55,9 @@ export function SoloSetupView({
   const equippedTitle = getTitleDef(equippedTitleId);
   const equippedSkin = getPoolSkinTheme(equippedPoolSkinId);
   const [lambProgress, setLambProgress] = useState<RescuedLambProgress>(() => loadRescuedLambs());
-  const [lambModalStage, setLambModalStage] = useState<StageId | null | undefined>(undefined);
+  const [lambModalStage, setLambModalStage] = useState<LambStageId | null | undefined>(undefined);
   const rescuedLambCount = lambProgress.rescuedStageIds.length;
+  const abyssUnlocked = isAbyssUnlocked(lambProgress);
 
   const toggleDict = (key: keyof DictionarySettings) => {
     const next = { ...dictSettings, [key]: !dictSettings[key] };
@@ -205,7 +208,8 @@ export function SoloSetupView({
             <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-[#fde68a]">
               <Heart className="w-3.5 h-3.5 text-[#fb7185] fill-[#fb7185]" />
               <span>
-                已解救小羊 {rescuedLambCount}/{STAGE_LIST.length}
+                已解救小羊 {rescuedLambCount}/{LAMB_STAGE_ORDER.length}
+                {abyssUnlocked ? ' · 深淵已解鎖' : ''}
               </span>
             </span>
           </div>

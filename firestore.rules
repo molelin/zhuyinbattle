@@ -76,7 +76,7 @@ service cloud.firestore {
         && data.code == roomCode
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
         && data.mode in ['coop', 'pvp']
-        && data.stageId in ['ancient_forest', 'ember_ruins', 'astral_sanctum']
+        && data.stageId in ['ancient_forest', 'ember_ruins', 'astral_sanctum', 'babel_abyss']
         && isValidDictSettings(data.dictSettings)
         && isValidId(data.hostUid)
         && data.memberUids is list
@@ -96,13 +96,17 @@ service cloud.firestore {
 
     function isValidActionPayload(p) {
       return p is map
-        && p.keys().hasOnly(['jobId', 'team', 'word', 'verifiedWord', 'targetId', 'skillId'])
+        && p.keys().hasOnly(['jobId', 'team', 'word', 'verifiedWord', 'targetId', 'skillId', 'pingKind'])
         && (!('jobId' in p) || p.jobId in ['warrior', 'scholar', 'cleric', 'hunter', 'thief', 'bard'])
         && (!('team' in p) || p.team in ['red', 'blue'])
         && (!('word' in p) || (p.word is string && p.word.size() >= 1 && p.word.size() <= 16))
         && (!('verifiedWord' in p) || p.verifiedWord is map)
         && (!('targetId' in p) || (p.targetId is string && p.targetId.size() >= 1 && p.targetId.size() <= 64))
-        && (!('skillId' in p) || (p.skillId is string && p.skillId.size() >= 1 && p.skillId.size() <= 64));
+        && (!('skillId' in p) || (p.skillId is string && p.skillId.size() >= 1 && p.skillId.size() <= 64))
+        && (!('pingKind' in p) || p.pingKind in [
+          'sos_revive', 'need_heal', 'focus_break', 'ult_ready',
+          'praise_nice', 'praise_carry', 'praise_thanks'
+        ]);
     }
 
     function isValidRoomAction(data, roomCode, actionId) {
@@ -117,7 +121,7 @@ service cloud.firestore {
         && data.actorUid == request.auth.uid
         && data.type in [
           'select_job', 'toggle_team', 'toggle_ready',
-          'submit_word', 'cast_skill', 'redraw_pool', 'toggle_pause', 'set_revive', 'pat_lamb'
+          'submit_word', 'cast_skill', 'redraw_pool', 'toggle_pause', 'set_revive', 'send_ping'
         ]
         && isValidActionPayload(data.payload)
         && data.createdAt is timestamp;

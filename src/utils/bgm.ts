@@ -7,11 +7,12 @@ export type BgmTrackId =
   | 'ancient_forest'
   | 'ember_ruins'
   | 'astral_sanctum'
+  | 'babel_abyss'
   | 'pvp'
   | 'victory'
   | 'defeat';
 
-export type BgmIntensity = 'normal' | 'phase2' | 'break';
+export type BgmIntensity = 'normal' | 'phase2' | 'break' | 'climax';
 
 interface NoteStep {
   /** MIDI note number (e.g. 60 = C4) or null for rest */
@@ -436,6 +437,103 @@ const TRACKS: Record<BgmTrackId, TrackComposition> = {
     },
   },
 
+  // 4b. Secret Abyss Final Boss: Silent Babel — F# Harmonic Minor Apocalyptic Choir/Brass Theme (156 BPM)
+  babel_abyss: {
+    id: 'babel_abyss',
+    label: '沉默巴別・深淵終曲',
+    bpm: 156,
+    lengthSteps: 128,
+    leadInstrument: 'brass',
+    arpInstrument: 'bell',
+    lead: seq([
+      // Bar 1 (F#m ominous rising arpeggio)
+      [0, 66, 2, 0.94], [2, 69, 2, 0.92], [4, 73, 4, 0.98], [8, 78, 4, 1.0], [12, 77, 2, 0.94], [14, 73, 2, 0.92],
+      // Bar 2 (Dmaj7 -> C#7)
+      [16, 74, 4, 0.95], [20, 73, 2, 0.9], [22, 69, 2, 0.88], [24, 68, 4, 0.94], [28, 73, 4, 0.96],
+      // Bar 3 (Bm -> C#7)
+      [32, 71, 3, 0.94], [35, 74, 3, 0.96], [38, 78, 4, 1.0], [42, 77, 2, 0.94], [44, 73, 4, 0.95],
+      // Bar 4 (F#m -> E -> D descent)
+      [48, 78, 4, 0.98], [52, 76, 4, 0.94], [56, 74, 4, 0.94], [60, 73, 4, 0.96],
+      // Bar 5 (Soaring Shepherd's Hope motif in A -> C#7!)
+      [64, 76, 2, 0.95], [66, 78, 2, 0.95], [68, 81, 4, 1.0], [72, 85, 4, 1.0], [76, 83, 2, 0.95], [78, 81, 2, 0.94],
+      // Bar 6 (D -> Bm heroic clash)
+      [80, 81, 4, 0.98], [84, 78, 2, 0.92], [86, 74, 2, 0.92], [88, 78, 4, 0.98], [92, 74, 4, 0.94],
+      // Bar 7 (G#dim -> C#7 climax)
+      [96, 77, 3, 0.98], [99, 80, 3, 0.98], [102, 83, 4, 1.0], [106, 80, 2, 0.95], [108, 77, 4, 0.96],
+      // Bar 8 (Final tritone resolution back to F#m)
+      [112, 85, 4, 1.0], [116, 83, 2, 0.95], [118, 81, 2, 0.94], [120, 80, 4, 0.98], [124, 77, 4, 0.98],
+    ]),
+    harmony: seq([
+      [0, 61, 2, 0.64], [4, 66, 4, 0.68], [8, 73, 4, 0.72],
+      [16, 69, 4, 0.66], [24, 65, 4, 0.66], [32, 66, 3, 0.66], [38, 73, 4, 0.7],
+      [48, 73, 4, 0.7], [56, 69, 4, 0.68],
+      [64, 73, 2, 0.68], [68, 76, 4, 0.72], [72, 81, 4, 0.74],
+      [80, 74, 4, 0.7], [88, 71, 4, 0.7], [96, 73, 3, 0.7], [102, 77, 4, 0.74],
+      [112, 80, 4, 0.76], [120, 73, 8, 0.74],
+    ]),
+    arp: buildArpPattern([
+      { startStep: 0, notes: [54, 57, 61, 66, 69, 66, 61, 57], stride: 2, vel: 0.44 },
+      { startStep: 16, notes: [50, 54, 57, 62, 61, 56, 53, 49], stride: 2, vel: 0.44 },
+      { startStep: 32, notes: [47, 50, 54, 59, 61, 56, 53, 49], stride: 2, vel: 0.44 },
+      { startStep: 48, notes: [54, 57, 61, 66, 64, 59, 62, 57], stride: 2, vel: 0.46 },
+      { startStep: 64, notes: [57, 61, 64, 69, 73, 69, 64, 61], stride: 2, vel: 0.48 },
+      { startStep: 80, notes: [50, 54, 57, 62, 59, 54, 50, 47], stride: 2, vel: 0.48 },
+      { startStep: 96, notes: [56, 59, 62, 68, 65, 61, 56, 53], stride: 2, vel: 0.5 },
+      { startStep: 112, notes: [61, 65, 68, 73, 77, 73, 68, 65], stride: 2, vel: 0.52 },
+    ]),
+    bass: seq([
+      [0, 42, 2, 0.94], [2, 42, 2, 0.8], [4, 49, 2, 0.88], [6, 42, 2, 0.82], [8, 42, 2, 0.94], [10, 42, 2, 0.8], [12, 49, 2, 0.88], [14, 45, 2, 0.86],
+      [16, 38, 4, 0.92], [20, 45, 4, 0.86], [24, 37, 4, 0.94], [28, 44, 4, 0.88],
+      [32, 35, 4, 0.92], [36, 42, 4, 0.86], [40, 37, 4, 0.94], [44, 41, 4, 0.88],
+      [48, 42, 4, 0.94], [52, 40, 4, 0.9], [56, 38, 4, 0.92], [60, 37, 4, 0.92],
+      [64, 45, 2, 0.94], [66, 45, 2, 0.82], [68, 52, 2, 0.88], [70, 45, 2, 0.84], [72, 45, 4, 0.92], [76, 44, 4, 0.88],
+      [80, 38, 4, 0.94], [84, 45, 4, 0.86], [88, 35, 4, 0.94], [92, 42, 4, 0.88],
+      [96, 44, 4, 0.96], [100, 38, 4, 0.88], [104, 37, 4, 0.96], [108, 44, 4, 0.9],
+      [112, 37, 2, 0.96], [114, 37, 2, 0.84], [116, 37, 2, 0.92], [118, 37, 2, 0.84], [120, 37, 4, 0.96], [124, 41, 4, 0.94],
+    ]),
+    chords: {
+      0: { midis: [42, 49, 54, 57], len: 14, vel: 0.42 },
+      16: { midis: [38, 45, 50, 54], len: 8, vel: 0.4 },
+      24: { midis: [37, 44, 49, 53], len: 7, vel: 0.42 },
+      32: { midis: [47, 50, 54, 59], len: 8, vel: 0.42 },
+      40: { midis: [37, 44, 49, 53], len: 7, vel: 0.44 },
+      48: { midis: [42, 49, 54, 57], len: 14, vel: 0.44 },
+      64: { midis: [45, 52, 57, 61], len: 14, vel: 0.46 },
+      80: { midis: [38, 45, 50, 54], len: 8, vel: 0.44 },
+      88: { midis: [47, 50, 54, 59], len: 7, vel: 0.44 },
+      96: { midis: [44, 50, 56, 59], len: 8, vel: 0.46 },
+      104: { midis: [37, 44, 49, 53], len: 7, vel: 0.48 },
+      112: { midis: [37, 44, 49, 53], len: 14, vel: 0.48 },
+    },
+    drums: {
+      base: {
+        0: ['K', 'T', 'H'],
+        2: ['K', 'H'],
+        4: ['S', 'H'],
+        6: ['K', 'T', 'H'],
+        8: ['K', 'T', 'H'],
+        10: ['K', 'H'],
+        12: ['S', 'T', 'H'],
+        14: ['T', 'H'],
+      },
+      intense: {
+        0: ['K', 'T', 'H'],
+        1: ['H'],
+        2: ['K', 'H'],
+        3: ['K'],
+        4: ['S', 'T', 'H'],
+        6: ['K', 'H'],
+        7: ['S'],
+        8: ['K', 'T', 'H'],
+        10: ['K', 'T', 'H'],
+        12: ['S', 'T', 'H'],
+        13: ['S'],
+        14: ['S', 'T', 'H'],
+        15: ['K'],
+      },
+    },
+  },
+
   // 5. PvP Arena — A Minor Fast-Paced Competitive Duel (152 BPM)
   pvp: {
     id: 'pvp',
@@ -781,16 +879,37 @@ class DynamicJrpgBgmEngine {
         : this.BASE_VOLUME;
     const targetCutoff = this.paused
       ? 680
-      : this.intensity === 'phase2'
-        ? 7800
+      : this.intensity === 'climax'
+        ? 9200
         : this.intensity === 'break'
           ? 8400
-          : 6000;
+          : this.intensity === 'phase2'
+            ? 7800
+            : 6000;
 
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setTargetAtTime(targetGain, now, 0.14);
     this.masterFilter.frequency.cancelScheduledValues(now);
     this.masterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.16);
+  }
+
+  /** AAA bass-vacuum pressure drop on BREAK / Ultimate / Finisher: dips filter briefly then snaps wide open */
+  public triggerImpactDuck(holdMs = 115) {
+    if (!this.enabled || !this.ctx || !this.masterFilter || this.paused) return;
+    const now = this.ctx.currentTime;
+    const holdSec = Math.max(0.06, Math.min(0.32, holdMs / 1000));
+    const restoreCutoff =
+      this.intensity === 'climax'
+        ? 9200
+        : this.intensity === 'break'
+          ? 8600
+          : this.intensity === 'phase2'
+            ? 7800
+            : 6200;
+    this.masterFilter.frequency.cancelScheduledValues(now);
+    this.masterFilter.frequency.setValueAtTime(320, now);
+    this.masterFilter.frequency.setValueAtTime(320, now + holdSec);
+    this.masterFilter.frequency.exponentialRampToValueAtTime(restoreCutoff, now + holdSec + 0.14);
   }
 
   private ensureStarted() {
@@ -836,8 +955,15 @@ class DynamicJrpgBgmEngine {
     const comp = TRACKS[this.activeTrack];
     if (!comp) return;
 
-    // Slight tempo escalation in Boss Phase 2 / PvP final minute
-    const tempoMult = this.intensity === 'phase2' ? 1.09 : this.intensity === 'break' ? 1.04 : 1.0;
+    // Dynamic tempo escalation in Phase 2 / BREAK / Climax (Phase 3 or Boss <= 25% HP)
+    const tempoMult =
+      this.intensity === 'climax'
+        ? 1.14
+        : this.intensity === 'phase2'
+          ? 1.09
+          : this.intensity === 'break'
+            ? 1.04
+            : 1.0;
     const effectiveBpm = comp.bpm * tempoMult;
     const sixteenthSec = 60 / effectiveBpm / 4;
 
@@ -900,16 +1026,21 @@ class DynamicJrpgBgmEngine {
         this.playBell(lead.midi, time, dur, vel);
       }
 
-      // Heroic octave sparkle during BREAK burst window!
-      if (this.intensity === 'break') {
-        this.playBell(lead.midi + 12, time, Math.min(dur, 0.35), vel * 0.34);
+      // Heroic octave sparkle during BREAK or Climax burst window!
+      if (this.intensity === 'break' || this.intensity === 'climax') {
+        this.playBell(
+          lead.midi + 12,
+          time,
+          Math.min(dur, 0.35),
+          vel * (this.intensity === 'climax' ? 0.42 : 0.34),
+        );
       }
     }
 
-    // 5. Harmony / Counter-Melody (amplified in Phase 2 & BREAK for dramatic fullness)
+    // 5. Harmony / Counter-Melody (amplified in Phase 2, BREAK & Climax for dramatic fullness)
     const harm = comp.harmony[step];
     if (harm && harm.midi !== null) {
-      const boost = this.intensity === 'normal' ? 0.65 : 1.05;
+      const boost = this.intensity === 'normal' ? 0.65 : this.intensity === 'climax' ? 1.2 : 1.05;
       const dur = (harm.len ?? 3) * stepSec;
       this.playFlute(harm.midi, time, dur, (harm.vel ?? 0.5) * 0.19 * boost);
     }

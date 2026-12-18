@@ -164,7 +164,7 @@ function keyCanvasPixels(
     return;
   }
 
-  // magenta_preserve_purple: protect deep purple poison bubbles inside status_poison.png
+  // magenta_preserve_purple: protect deep purple orbs & celestial violet sigil cores
   const definiteBg = new Uint8Array(n);
   for (let i = 0; i < n; i += 1) {
     const idx = i * 4;
@@ -173,7 +173,7 @@ function keyCanvasPixels(
     const b = data[idx + 2];
     const minRB = r < b ? r : b;
     const excess = minRB - g;
-    if (excess > bgExcess * 0.6 && Math.abs(r - b) < 55) {
+    if (excess > bgExcess * 0.58 && r > 185 && b > 185 && Math.abs(r - b) < 55) {
       definiteBg[i] = 1;
     }
   }

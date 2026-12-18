@@ -13,19 +13,28 @@ export interface DictionarySettings {
 
 export type GameMode = 'solo' | 'coop' | 'pvp';
 
-export type StageId = 'ancient_forest' | 'ember_ruins' | 'astral_sanctum';
+export type LambStageId = 'ancient_forest' | 'ember_ruins' | 'astral_sanctum';
+
+export type StageId = LambStageId | 'babel_abyss';
 
 export type TeamSide = 'party' | 'enemy' | 'red' | 'blue';
 
-export type WeaknessKind = 'category' | 'initial' | 'length';
+export type WeaknessKind = 'category' | 'initial' | 'length' | 'theme';
 
 export interface Weakness {
   id: string;
   kind: WeaknessKind;
-  /** For category: 'general'|'bible'|'idiom'; for initial: 'ㄓ'|'ㄕ'|...; for length: '3' or '4' */
+  /**
+   * For category: 'general'|'bible'|'idiom'
+   * For initial: 'ㄓ'|'ㄕ'|...
+   * For length: '3' or '4'
+   * For theme (official MOE radical): 'fire_light' (火部) | 'water_ice' (水部) | 'heart_love' (心部) | 'voice_word' (言部)
+   */
   value: string;
   label: string;
   shortLabel: string;
+  /** Optional concise gameplay hint + examples shown when player inspects the weakness chip */
+  hintExample?: string;
 }
 
 export interface ZhuyinTile {
@@ -111,6 +120,7 @@ export interface BossIntent {
   target: 'single' | 'all';
   powerMultiplier: number;
   phase2Only?: boolean;
+  phase3Only?: boolean;
 }
 
 export interface BossPartyScaling {
@@ -358,6 +368,10 @@ export interface BossMechanicState {
   breathChargeMaxMs?: number;
   lavaCooldownMs?: number;
   heatedTilesByCombatantId?: Record<string, HeatedTileEntry[]>;
+  lastLavaExplodedEvent?: {
+    symbolsByCombatantId: Record<string, string[]>;
+    timestamp: number;
+  } | null;
 
   // ===== Stage 3 (星辰聖殿・星界律法巨像): Phase 1 星界律法 / Phase 2 每 20 秒吸收注音 =====
   activeDecree?: AstralDecreeKind | null;
@@ -372,6 +386,11 @@ export interface BossMechanicState {
     timestamp: number;
   } | null;
   absorbedCountByCombatantId?: Record<string, number>;
+
+  // ===== Stage 4 (深淵終章・沉默巴別深淵): 三階段終末脈衝 + 牧者共鳴 =====
+  abyssVoidPulseMs?: number;
+  abyssVoidPulseIntervalMs?: number;
+  lambResonanceActive?: boolean;
 }
 
 export interface ReviveChannelState {
@@ -394,9 +413,13 @@ export interface BattleState {
   durationMs: number;
   /** Remaining match countdown in ms */
   timeRemainingMs: number;
-  /** Boss phase: 1 (100%–51% HP) -> 2 (<=50% HP enraged, switched weaknesses & faster ATB) */
-  bossPhase: 1 | 2;
-  /** Temporary dramatic banner when Boss enters Phase 2 */
+  /** Total pre-battle cinematic entrance + 3-2-1 countdown duration in ms */
+  introDurationMs?: number;
+  /** Remaining pre-battle intro countdown in ms; while > 0 the battle clock, Boss ATB & bots stay paused */
+  introRemainingMs?: number;
+  /** Boss phase: 1 -> 2 (enraged) -> 3 (Abyss final desperation + Shepherd's Resonance) */
+  bossPhase: 1 | 2 | 3;
+  /** Temporary dramatic banner when Boss enters a new phase */
   phaseBanner: { text: string; timestamp: number } | null;
   /** Stage-specific Boss signature mechanic state (synced in Solo & Multiplayer) */
   bossMechanic?: BossMechanicState;
@@ -413,6 +436,8 @@ export interface BattleState {
   lastUnlockedByCombatantId: Record<string, { symbol: string; timestamp: number } | null>;
   /** Words already submitted in this battle (prevents repeating same word) */
   usedWords: string[];
+  /** Per-combatant record of words already spelled in this battle */
+  spelledWordsByCombatantId?: Record<string, string[]>;
   paused: boolean;
   pausedBy?: string | null;
   status: 'ongoing' | 'victory' | 'defeat';
@@ -427,18 +452,71 @@ export interface BattleState {
   castHistory: CastRecord[];
   /** Rescued Lamb companions assisting the party in real-time Solo/Co-op battles */
   lambPets?: BattleLambPetState[];
+  /** Live multiplayer SOS, tactical callout & teammate praise pings (bounded, short-lived) */
+  recentPings?: BattlePing[];
+  /** Live multiplayer automatic Team Synergy Chain window & latest triggered combo per team */
+  teamSynergyByTeam?: Record<string, TeamSynergyState>;
+}
+
+export interface TeamSynergyEvent {
+  id: string;
+  team: TeamSide;
+  chainCount: number;
+  actorId: string;
+  actorName: string;
+  partnerId: string;
+  partnerName: string;
+  prevWord: string;
+  word: string;
+  title: string;
+  bonusDamage: number;
+  bonusShieldBreak: number;
+  partyHeal: number;
+  partyEnergy: number;
+  timestamp: number;
+}
+
+export interface TeamSynergyState {
+  team: TeamSide;
+  chainCount: number;
+  lastActorId: string;
+  lastActorName: string;
+  lastWord: string;
+  lastCategory: WordCategory;
+  partnerNames: string[];
+  expiresAt: number;
+  windowMs: number;
+  lastTrigger?: TeamSynergyEvent;
+}
+
+export type BattlePingKind =
+  | 'sos_revive'
+  | 'need_heal'
+  | 'focus_break'
+  | 'ult_ready'
+  | 'praise_nice'
+  | 'praise_carry'
+  | 'praise_thanks';
+
+export interface BattlePing {
+  id: string;
+  actorId: string;
+  actorName: string;
+  team: TeamSide;
+  kind: BattlePingKind;
+  targetId?: string;
+  targetName?: string;
+  timestamp: number;
 }
 
 export type LambSkillId =
   | 'heal_nuzzle'
   | 'revive_helper'
   | 'word_hint'
-  | 'shield_bonk'
-  | 'symbol_fetch'
-  | 'bible_chorus';
+  | 'shield_bonk';
 
 export interface EquippedLambPet {
-  lambId: StageId;
+  lambId: LambStageId;
   skillId: LambSkillId;
 }
 
@@ -452,9 +530,18 @@ export interface BattleLambPetHint {
   expiresAt: number;
 }
 
+export interface BattleLambBonkEvent {
+  id: string;
+  outcome: 'shave' | 'break' | 'extend';
+  damage: number;
+  shieldsAfter: number;
+  targetId: string;
+  timestamp: number;
+}
+
 export interface BattleLambPetState {
   id: string;
-  lambId: StageId;
+  lambId: LambStageId;
   name: string;
   skillId: LambSkillId;
   team: TeamSide;
@@ -464,9 +551,10 @@ export interface BattleLambPetState {
   targetCombatantId: string | null;
   actionTimerMs: number;
   activeHint?: BattleLambPetHint;
+  lastHintedWord?: string;
+  lastBonk?: BattleLambBonkEvent;
   speechText?: string;
   speechExpiresAt?: number;
-  patReadyAt?: number;
 }
 
 export interface RoomSlot {
@@ -530,6 +618,7 @@ export type ClientWsMessage =
   | { type: 'room:set_bot_job'; slotId: string; jobId: JobId }
   | { type: 'room:remove_bot'; slotId: string }
   | { type: 'room:start' }
+  | { type: 'room:rematch' }
   | { type: 'room:next_stage' }
   | { type: 'room:return_lobby' }
   | { type: 'battle:redraw_pool' }
@@ -549,8 +638,9 @@ export type ClientWsMessage =
       targetId: string | null;
     }
   | {
-      type: 'battle:pat_lamb';
-      petId: string;
+      type: 'battle:ping';
+      kind: BattlePingKind;
+      targetId?: string;
     };
 
 export type ServerWsMessage =

@@ -5,9 +5,7 @@ import {
   LifeBuoy,
   Lightbulb,
   Lock,
-  Music,
   ShieldAlert,
-  Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
@@ -19,7 +17,7 @@ import {
   LAMB_STAGE_ORDER,
   LOST_LAMB_DEFS,
 } from '../shared/lambPets.ts';
-import type { LambSkillId, StageId } from '../shared/types.ts';
+import type { LambSkillId, LambStageId } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
 import { setLambEquippedSkill, type RescuedLambProgress } from '../utils/storage.ts';
 import { LostLambPixelSprite } from './LostLambRescueModal.tsx';
@@ -40,16 +38,12 @@ export function LambSkillIcon({
       return <Lightbulb className={className} />;
     case 'shield_bonk':
       return <ShieldAlert className={className} />;
-    case 'symbol_fetch':
-      return <Sparkles className={className} />;
-    case 'bible_chorus':
-      return <Music className={className} />;
   }
 }
 
 interface LambPetLoadoutModalProps {
   progress: RescuedLambProgress;
-  initialStageId?: StageId;
+  initialStageId?: LambStageId;
   onChange: (next: RescuedLambProgress) => void;
   onClose: () => void;
 }
@@ -60,11 +54,11 @@ export function LambPetLoadoutModal({
   onChange,
   onClose,
 }: LambPetLoadoutModalProps) {
-  const firstRescued =
+  const firstRescued: LambStageId =
     initialStageId ??
     LAMB_STAGE_ORDER.find((st) => progress.rescuedStageIds.includes(st)) ??
     'ancient_forest';
-  const [activeStageId, setActiveStageId] = useState<StageId>(firstRescued);
+  const [activeStageId, setActiveStageId] = useState<LambStageId>(firstRescued);
 
   const activeLamb = LOST_LAMB_DEFS[activeStageId];
   const isRescued = progress.rescuedStageIds.includes(activeStageId);
@@ -142,7 +136,7 @@ export function LambPetLoadoutModal({
                   }`}
                 >
                   <div className={`shrink-0 ${saved ? '' : 'grayscale opacity-65'}`}>
-                    <LostLambPixelSprite stageId={stId} rescued={saved} size={46} />
+                    <LostLambPixelSprite stageId={stId} rescued={saved} showHeart={false} size={52} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1">
@@ -164,14 +158,14 @@ export function LambPetLoadoutModal({
           </div>
 
           {/* Active Lamb Banner */}
-          <div className="rounded-lg bg-[#121622] border border-[#2c3549] p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className={isRescued ? '' : 'grayscale opacity-70'}>
-                <LostLambPixelSprite stageId={activeStageId} rescued={isRescued} size={56} />
+          <div className="rounded-lg bg-[#121622] border border-[#2c3549] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className={`shrink-0 ${isRescued ? '' : 'grayscale opacity-70'}`}>
+                <LostLambPixelSprite stageId={activeStageId} rescued={isRescued} showHeart={false} size={76} />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-display text-base font-black text-[#f3efe6]">
+                <div className="flex items-baseline gap-2 flex-wrap">
+                  <span className="font-display text-lg font-black text-[#f3efe6]">
                     {activeLamb.name}
                   </span>
                   <span
@@ -180,16 +174,22 @@ export function LambPetLoadoutModal({
                   >
                     {activeLamb.epithet}
                   </span>
+                  <span className="text-[11px] text-[#94a3b8]">
+                    · {activeLamb.personality}
+                  </span>
                 </div>
+                <p className="text-[11px] text-[#aeb8cc] mt-1 leading-relaxed">
+                  {activeLamb.woolStyle} — {activeLamb.signatureTrait}
+                </p>
                 {isRescued ? (
-                  <p className="text-xs text-[#cbd5e1] mt-0.5">
+                  <p className="text-xs text-[#cbd5e1] mt-1">
                     目前裝備：
                     <strong style={{ color: LAMB_SKILLS[equippedSkillId].accentHex }}>
                       {LAMB_SKILLS[equippedSkillId].name}
                     </strong>
                   </p>
                 ) : (
-                  <p className="text-xs text-[#94a3b8] mt-0.5">
+                  <p className="text-xs text-[#94a3b8] mt-1">
                     通關「{STAGES[activeStageId].chapter}・{STAGES[activeStageId].name}」並解救後即可裝備技能出戰。
                   </p>
                 )}
@@ -197,11 +197,11 @@ export function LambPetLoadoutModal({
             </div>
           </div>
 
-          {/* 6-Skill Equip Grid */}
+          {/* 4-Skill Equip Grid */}
           <div>
             <div className="flex items-baseline justify-between mb-2.5">
               <h3 className="font-display text-sm font-bold text-[#e0b354]">
-                可裝備技能（共 6 招，支援自由搭配）
+                可裝備技能（共 4 招，支援自由搭配）
               </h3>
               <span className="text-[11px] text-[#94a3b8]">
                 可讓多隻小羊裝不同技能，或重複疊加
@@ -263,7 +263,7 @@ export function LambPetLoadoutModal({
 
           <div className="rounded-md bg-[#111521] border border-[#2a3245] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#b5ae9f]">
             <span>
-              戰場互動彩蛋：看到小羊頭上冒出 <strong className="text-[#fda4af]">♥ 摸摸</strong> 時點擊牠，立即獲得 <strong className="text-[#fde68a]">+1 能量</strong>！
+              已解救的小羊會於單人冒險與多人合作討伐中隨隊出戰，自動依序施放裝備的技能。
             </span>
             <button
               type="button"
@@ -284,7 +284,7 @@ export function LambPetLoadoutModal({
 
 interface LambFlockSummaryStripProps {
   progress: RescuedLambProgress;
-  onOpenLoadout: (stageId?: StageId) => void;
+  onOpenLoadout: (stageId?: LambStageId) => void;
   title?: string;
   helperNote?: string;
 }
@@ -344,11 +344,14 @@ export function LambFlockSummaryStrip({
               }`}
             >
               <div className={`shrink-0 ${saved ? '' : 'grayscale opacity-65'}`}>
-                <LostLambPixelSprite stageId={stId} rescued={saved} size={36} />
+                <LostLambPixelSprite stageId={stId} rescued={saved} showHeart={false} size={44} />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-[#f3efe6] flex items-center gap-1">
                   <span className="truncate">{info.name}</span>
+                  <span className="text-[10px] font-normal text-[#94a3b8] truncate">
+                    · {info.epithet.replace('小羊', '')}
+                  </span>
                   {!saved && <Lock className="w-3 h-3 text-[#64748b] shrink-0" />}
                 </div>
                 {saved ? (

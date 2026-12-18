@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bot,
@@ -15,6 +15,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Share2,
   Swords,
   Trash2,
   UserCheck,
@@ -32,7 +33,7 @@ import {
   type TravelerTitleId,
 } from '../shared/achievements.ts';
 import { JOB_LIST, JOBS, STAGES } from '../shared/jobs.ts';
-import type { DictionarySettings, JobId, StageId } from '../shared/types.ts';
+import type { DictionarySettings, JobId, LambStageId, StageId } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
 import { loadRescuedLambs, type RescuedLambProgress } from '../utils/storage.ts';
 import { AdventureChapterSelector } from './AdventureChapterSelector.tsx';
@@ -77,7 +78,69 @@ export function MultiplayerHubView({
   const [showQrModal, setShowQrModal] = useState(false);
   const [inspectJobId, setInspectJobId] = useState<JobId | null>(null);
   const [lambProgress, setLambProgress] = useState<RescuedLambProgress>(() => loadRescuedLambs());
-  const [lambModalStage, setLambModalStage] = useState<StageId | null | undefined>(undefined);
+  const [lambModalStage, setLambModalStage] = useState<LambStageId | null | undefined>(undefined);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showQrModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowQrModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showQrModal]);
+
+  const copyTextWithFallback = (text: string): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      return navigator.clipboard
+        .writeText(text)
+        .then(() => true)
+        .catch(() => fallbackExecCopy(text));
+    }
+    return Promise.resolve(fallbackExecCopy(text));
+  };
+
+  const fallbackExecCopy = (text: string): boolean => {
+    if (typeof document === 'undefined') return false;
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-9999px';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const triggerCopiedFeedback = (kind: 'code' | 'link') => {
+    sound.playConfirm();
+    setCopied(kind);
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
+      setCopied(null);
+      copiedTimerRef.current = null;
+    }, 2000);
+  };
 
   const equippedTitle = getTitleDef(equippedTitleId);
   const equippedSkin = getPoolSkinTheme(equippedPoolSkinId);
@@ -107,21 +170,40 @@ export function MultiplayerHubView({
     const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}${connParam}`;
 
     const copyRoomCode = () => {
-      navigator.clipboard?.writeText(room.code).catch(() => {});
-      setCopied('code');
-      setTimeout(() => setCopied(null), 1800);
+      void copyTextWithFallback(room.code);
+      triggerCopiedFeedback('code');
     };
 
     const copyInviteLink = () => {
-      navigator.clipboard?.writeText(shareUrl).catch(() => {});
-      setCopied('link');
-      setTimeout(() => setCopied(null), 1800);
+      void copyTextWithFallback(shareUrl);
+      triggerCopiedFeedback('link');
+    };
+
+    const shareInvite = () => {
+      sound.playCursor();
+      const inviteText = `快來一起打魔王！《注音光旅》房號 ${room.code}（${STAGES[room.stageId].name}）`;
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        navigator
+          .share({
+            title: '注音光旅 — 多人派對邀請',
+            text: inviteText,
+            url: shareUrl,
+          })
+          .catch(() => {
+            copyInviteLink();
+          });
+      } else {
+        copyInviteLink();
+      }
     };
 
     const emptySlotCount = Math.max(0, 4 - room.slots.length);
+    const humanSlots = room.slots.filter((s) => !s.isBot);
+    const readyHumans = humanSlots.filter((s) => s.ready || s.playerId === room.hostPlayerId);
+    const allHumansReady = humanSlots.length > 0 && readyHumans.length === humanSlots.length;
 
     return (
-      <div className="max-w-[1220px] mx-auto px-4 sm:px-6 py-7">
+      <div className="max-w-[1220px] mx-auto px-4 sm:px-6 pt-5 pb-24 lg:py-7">
         {/* Room Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#e0b354]/25">
           <div>
@@ -167,18 +249,44 @@ export function MultiplayerHubView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={copyRoomCode}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#1f1b13] border border-[#e0b354] text-[#fde68a] font-mono tabular-nums font-bold text-base tracking-[0.22em] hover:bg-[#2c2518] transition-colors cursor-pointer whitespace-nowrap"
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md border font-mono tabular-nums font-bold text-base tracking-[0.22em] transition-colors cursor-pointer whitespace-nowrap ${
+                copied === 'code'
+                  ? 'bg-[#0e2a21] border-[#34d399] text-[#a7f3d0]'
+                  : 'bg-[#1f1b13] border-[#e0b354] text-[#fde68a] hover:bg-[#2c2518]'
+              }`}
               title="點擊複製 4 位數房號"
             >
               <span>{room.code}</span>
-              <Copy className="w-4 h-4" />
+              {copied === 'code' ? (
+                <Check className="w-4 h-4 text-[#34d399]" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
               {copied === 'code' && (
                 <span className="text-xs font-sans tracking-normal text-[#34d399]">已複製</span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={copyInviteLink}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                copied === 'link'
+                  ? 'bg-[#0e2a21] border-[#34d399] text-[#a7f3d0] shadow-[0_0_16px_rgba(52,211,153,0.28)]'
+                  : 'bg-[#e0b354] border-[#f2ca70] text-[#11131a] hover:bg-[#f2ca70] shadow-[0_0_14px_rgba(224,179,84,0.24)]'
+              }`}
+              title="一鍵複製邀請連結給好友"
+            >
+              {copied === 'link' ? (
+                <Check className="w-3.5 h-3.5 text-[#34d399]" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5" />
+              )}
+              {copied === 'link' ? '已複製邀請連結！' : '一鍵複製邀請連結'}
             </button>
 
             <button
@@ -187,10 +295,20 @@ export function MultiplayerHubView({
                 sound.playCursor();
                 setShowQrModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#182133] border border-[#e0b354]/55 text-xs font-semibold text-[#fde68a] hover:bg-[#22304a] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#182133] border border-[#e0b354]/65 text-xs font-semibold text-[#fde68a] hover:bg-[#22304a] transition-colors cursor-pointer whitespace-nowrap"
+              title="開啟快速掃描 QR Code 彈窗"
             >
               <QrCode className="w-4 h-4" />
-              掃碼加入
+              快速掃描 QR Code
+            </button>
+
+            <button
+              type="button"
+              onClick={shareInvite}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#132620] border border-[#34d399]/55 text-xs font-semibold text-[#a7f3d0] hover:bg-[#1a352c] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              分享好友
             </button>
 
             <button
@@ -199,7 +317,7 @@ export function MultiplayerHubView({
                 sound.playCursor();
                 mp.leaveRoom();
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[#5c2c34] text-xs text-[#fda4af] hover:bg-[#3b151e] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#5c2c34] text-xs text-[#fda4af] hover:bg-[#3b151e] transition-colors cursor-pointer whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               離開房間
@@ -628,10 +746,18 @@ export function MultiplayerHubView({
                     <button
                       type="button"
                       onClick={copyInviteLink}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#e0b354]/50 bg-[#1e1a12] text-[11px] font-semibold text-[#fde68a] hover:bg-[#2a2417] transition-colors cursor-pointer whitespace-nowrap"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        copied === 'link'
+                          ? 'border-[#34d399] bg-[#0e2a21] text-[#a7f3d0]'
+                          : 'border-[#e0b354]/60 bg-[#1e1a12] text-[#fde68a] hover:bg-[#2a2417]'
+                      }`}
                     >
-                      <Link2 className="w-3 h-3" />
-                      {copied === 'link' ? '已複製連結' : '複製連結'}
+                      {copied === 'link' ? (
+                        <Check className="w-3 h-3 text-[#34d399]" />
+                      ) : (
+                        <Link2 className="w-3 h-3" />
+                      )}
+                      {copied === 'link' ? '已複製連結' : '複製邀請連結'}
                     </button>
                     <button
                       type="button"
@@ -642,7 +768,7 @@ export function MultiplayerHubView({
                       className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#3a455e] bg-[#161c2c] text-[11px] text-[#cbd5e1] hover:border-[#e0b354]/60 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Maximize2 className="w-3 h-3" />
-                      放大
+                      掃碼彈窗
                     </button>
                   </div>
                 </div>
@@ -725,7 +851,40 @@ export function MultiplayerHubView({
               </div>
             </div>
 
-            <div>
+            <div className="space-y-2.5">
+              {/* Live Party Ready Progress Strip */}
+              <div
+                className={`rounded-md px-3 py-2 border text-xs flex items-center justify-between gap-2 ${
+                  allHumansReady
+                    ? 'bg-[#0e261e] border-[#34d399]/60 text-[#a7f3d0]'
+                    : 'bg-[#141824] border-[#2e3850] text-[#cbd5e1]'
+                }`}
+              >
+                <span className="font-semibold">
+                  {allHumansReady
+                    ? humanSlots.length > 1
+                      ? `全員已就緒（${readyHumans.length}/${humanSlots.length}）`
+                      : '準備完成，可隨時開戰'
+                    : `隊友準備中（${readyHumans.length}/${humanSlots.length}）`}
+                </span>
+                {isHost && room.mode === 'coop' && room.slots.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playCursor();
+                      const need = 4 - room.slots.length;
+                      for (let i = 0; i < need; i++) {
+                        mp.addBot(undefined, 'party');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7dd3fc] hover:text-white underline underline-offset-2 cursor-pointer shrink-0"
+                  >
+                    <Bot className="w-3 h-3" />
+                    補滿 4 人
+                  </button>
+                )}
+              </div>
+
               {isHost ? (
                 <button
                   type="button"
@@ -758,65 +917,244 @@ export function MultiplayerHubView({
           </div>
         </div>
 
-        {/* Enlarged Scannable QR Code Modal for Multi-Device Table Play */}
+        {/* Mobile Sticky Lobby Action Dock (< lg): always reachable with 1 thumb! */}
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-[#0d1019]/95 backdrop-blur-md border-t border-[#e0b354]/40 px-3 py-2.5 flex items-center gap-2 shadow-[0_-8px_24px_rgba(0,0,0,0.55)]">
+          <button
+            type="button"
+            onClick={() => {
+              sound.playCursor();
+              setShowQrModal(true);
+            }}
+            title="開啟快速掃描 QR Code"
+            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-2.5 rounded-md bg-[#182133] border border-[#e0b354]/55 text-xs font-bold text-[#fde68a] active:scale-95 transition-transform"
+          >
+            <QrCode className="w-4 h-4" />
+            <span className="font-mono tracking-wider">{room.code}</span>
+          </button>
+          <button
+            type="button"
+            onClick={copyInviteLink}
+            title="一鍵複製邀請連結"
+            className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-2.5 rounded-md border text-xs font-bold active:scale-95 transition-all ${
+              copied === 'link'
+                ? 'bg-[#0e2a21] border-[#34d399] text-[#a7f3d0]'
+                : 'bg-[#1f1b13] border-[#e0b354]/55 text-[#fde68a]'
+            }`}
+          >
+            {copied === 'link' ? (
+              <Check className="w-4 h-4 text-[#34d399]" />
+            ) : (
+              <Link2 className="w-4 h-4" />
+            )}
+            <span>{copied === 'link' ? '已複製' : '複製連結'}</span>
+          </button>
+          {isHost ? (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playBoost(2);
+                mp.startRoomBattle();
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-md bg-[#e0b354] text-[#11131a] font-black text-sm shadow-[0_0_18px_rgba(224,179,84,0.35)] active:scale-[0.98] transition-transform"
+            >
+              <Swords className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                開戰（{room.slots.length}/4）
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playCursor();
+                mp.toggleReady();
+              }}
+              className={`flex-1 py-2.5 px-3 rounded-md font-black text-sm active:scale-[0.98] transition-transform truncate ${
+                mySlot?.ready
+                  ? 'bg-[#14332a] border border-[#10b981] text-[#a7f3d0]'
+                  : 'bg-[#e0b354] text-[#11131a]'
+              }`}
+            >
+              {mySlot?.ready ? '已就緒（等開戰）' : '一鍵準備就緒'}
+            </button>
+          )}
+        </div>
+
+        {/* Enlarged Quick-Scan QR Code & Invite Link Modal */}
         {showQrModal && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-invite-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
             onClick={() => setShowQrModal(false)}
           >
             <div
-              className="hd2d-panel rounded-xl p-5 sm:p-6 max-w-sm w-full max-h-[92dvh] overflow-y-auto text-center space-y-4 border-[#e0b354]/70"
+              className="hd2d-panel rounded-xl p-5 sm:p-6 max-w-md w-full max-h-[92dvh] overflow-y-auto text-center space-y-4 border-[#e0b354]/75 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-lg font-bold text-[#e0b354]">
-                  掃描 QR Code 加入房間
-                </h3>
+              <div className="flex items-start justify-between gap-3 text-left">
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#fde68a]/85">
+                    <QrCode className="w-3.5 h-3.5 text-[#e0b354]" />
+                    <span>好友快速掃碼入房</span>
+                  </div>
+                  <h3
+                    id="qr-invite-modal-title"
+                    className="font-display text-lg sm:text-xl font-bold text-[#f3efe6] truncate mt-0.5"
+                  >
+                    {room.name}
+                  </h3>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowQrModal(false)}
                   aria-label="關閉 QR Code 視窗"
-                  className="p-1.5 rounded border border-[#3b4459] text-[#cbd5e1] hover:text-white hover:border-[#e0b354] cursor-pointer"
+                  className="shrink-0 p-1.5 rounded border border-[#3b4459] text-[#cbd5e1] hover:text-white hover:border-[#e0b354] cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="inline-flex p-4 rounded-lg bg-white shadow-[0_0_28px_rgba(224,179,84,0.35)]">
-                <QRCodeSVG
-                  value={shareUrl}
-                  size={220}
-                  bgColor="#ffffff"
-                  fgColor="#11131a"
-                  level="M"
-                  includeMargin
-                />
+              {/* Room Quick Metadata Row */}
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-1.5 rounded-md bg-[#111522] border border-[#2d364d] text-[11px] text-[#cbd5e1]">
+                <span className="font-semibold text-[#e0b354]">
+                  {room.mode === 'coop' ? '合作討伐' : '競技對戰'}
+                </span>
+                <span aria-hidden="true" className="text-[#475569]">·</span>
+                <span>{STAGES[room.stageId].name}</span>
+                <span aria-hidden="true" className="text-[#475569]">·</span>
+                <span className="text-[#7dd3fc] font-semibold">
+                  目前 {room.slots.length}/4 人
+                </span>
               </div>
 
-              <div>
-                <div className="text-xs text-[#a6a092]">4 位數字房號</div>
-                <div className="font-mono tabular-nums text-4xl font-black tracking-[0.28em] text-[#fde68a] mt-1">
+              {/* High-Contrast Scannable QR Plate with HD-2D Gold Corners */}
+              <div className="flex flex-col items-center">
+                <div className="relative p-3 rounded-xl bg-[#111522] border border-[#e0b354]/45 shadow-[0_0_32px_rgba(224,179,84,0.22)]">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1.5 left-1.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#e0b354]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1.5 right-1.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#e0b354]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-1.5 left-1.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#e0b354]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-1.5 right-1.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#e0b354]"
+                  />
+                  <div className="p-3 rounded-lg bg-white">
+                    <QRCodeSVG
+                      value={shareUrl}
+                      size={224}
+                      bgColor="#ffffff"
+                      fgColor="#11131a"
+                      level="M"
+                      includeMargin
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-[#94a3b8] mt-2">
+                  好友以手機相機掃描，無須輸入房號即可直連本場房間
+                </p>
+              </div>
+
+              {/* 4-Digit Room Code */}
+              <div className="pt-0.5">
+                <div className="text-[11px] text-[#a6a092]">4 位數字房號</div>
+                <div className="font-mono tabular-nums text-3xl sm:text-4xl font-black tracking-[0.28em] text-[#fde68a] mt-0.5">
                   {room.code}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={copyRoomCode}
-                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-md bg-[#1f1b13] border border-[#e0b354]/70 text-xs font-bold text-[#fde68a] hover:bg-[#2c2518] cursor-pointer"
+              {/* Selectable Direct Invite Link Box */}
+              <div className="text-left space-y-1.5">
+                <label
+                  htmlFor="room-invite-link-input"
+                  className="block text-[11px] font-semibold text-[#a6a092]"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  {copied === 'code' ? '已複製房號' : '複製房號'}
-                </button>
+                  專屬邀請連結
+                </label>
+                <div className="flex items-center gap-1.5 rounded-md bg-[#0e121d] border border-[#323c54] px-2.5 py-1.5 focus-within:border-[#e0b354]">
+                  <Link2 className="w-3.5 h-3.5 text-[#e0b354] shrink-0" />
+                  <input
+                    id="room-invite-link-input"
+                    type="text"
+                    readOnly
+                    value={shareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onClick={(e) => e.currentTarget.select()}
+                    className="w-full bg-transparent text-xs font-mono text-[#e2e8f0] focus:outline-none truncate"
+                  />
+                  <button
+                    type="button"
+                    onClick={copyInviteLink}
+                    aria-label="複製邀請連結"
+                    className={`shrink-0 p-1.5 rounded transition-colors cursor-pointer ${
+                      copied === 'link'
+                        ? 'bg-[#0e2a21] text-[#34d399]'
+                        : 'text-[#cbd5e1] hover:text-[#fde68a] hover:bg-[#1b2234]'
+                    }`}
+                  >
+                    {copied === 'link' ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Primary + Secondary Quick Invite Actions */}
+              <div className="space-y-2 pt-0.5">
                 <button
                   type="button"
                   onClick={copyInviteLink}
-                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-md bg-[#e0b354] text-[#11131a] text-xs font-bold hover:bg-[#f2ca70] cursor-pointer"
+                  className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-md text-sm font-bold transition-colors cursor-pointer ${
+                    copied === 'link'
+                      ? 'bg-[#0e2a21] border border-[#34d399] text-[#a7f3d0]'
+                      : 'bg-[#e0b354] text-[#11131a] hover:bg-[#f2ca70] shadow-[0_0_20px_rgba(224,179,84,0.28)]'
+                  }`}
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  {copied === 'link' ? '已複製連結' : '複製邀請連結'}
+                  {copied === 'link' ? (
+                    <Check className="w-4 h-4 text-[#34d399]" />
+                  ) : (
+                    <Link2 className="w-4 h-4" />
+                  )}
+                  {copied === 'link' ? '已複製邀請連結！快貼給好友' : '一鍵複製邀請連結'}
                 </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={copyRoomCode}
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md border text-xs font-bold transition-colors cursor-pointer ${
+                      copied === 'code'
+                        ? 'bg-[#0e2a21] border-[#34d399] text-[#a7f3d0]'
+                        : 'bg-[#1f1b13] border-[#e0b354]/65 text-[#fde68a] hover:bg-[#2c2518]'
+                    }`}
+                  >
+                    {copied === 'code' ? (
+                      <Check className="w-3.5 h-3.5 text-[#34d399]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copied === 'code' ? '已複製房號' : '複製 4 碼房號'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={shareInvite}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-[#132620] border border-[#34d399]/55 text-xs font-bold text-[#a7f3d0] hover:bg-[#1a352c] transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    系統分享好友
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1118,7 +1456,64 @@ export function MultiplayerHubView({
         </div>
       )}
 
-      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Mobile-First Party Fast-Track Bar: Instant 4-Digit Join OR One-Tap Create right above the fold */}
+      <div className="mt-4 hd2d-panel hd2d-frame-gold rounded-xl p-3.5 sm:p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const cleaned = joinCode.replace(/\D/g, '');
+            if (cleaned.length < 4) return;
+            sound.playCursor();
+            mp.joinRoom(cleaned, createJob);
+          }}
+          className="md:col-span-7 flex items-center gap-2"
+        >
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={4}
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            placeholder="輸入 4 碼房號秒進"
+            aria-label="輸入 4 位數字房號快速加入"
+            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-md bg-[#111520] border border-[#3e4963] font-mono tabular-nums text-base font-bold tracking-[0.26em] text-[#fef08a] placeholder:text-[#64748b] placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-[#e0b354]"
+          />
+          <button
+            type="submit"
+            disabled={!mp.connected || mp.p2pBusy || joinCode.replace(/\D/g, '').length < 4}
+            className="shrink-0 px-4 sm:px-5 py-2.5 rounded-md bg-[#1e2a42] border border-[#e0b354]/75 text-xs sm:text-sm font-bold text-[#fef08a] hover:bg-[#2a3957] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+          >
+            {mp.p2pBusy ? '連線中…' : '秒進房間'}
+          </button>
+        </form>
+
+        <div className="md:col-span-5 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!mp.connected || mp.p2pBusy}
+            onClick={() => {
+              sound.playBoost(1);
+              mp.createRoom({
+                mode: createMode,
+                stageId: createStage,
+                dictSettings: createDict,
+                jobId: createJob,
+              });
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-md bg-[#e0b354] text-[#11131a] font-black text-xs sm:text-sm hover:bg-[#f2ca70] disabled:opacity-45 shadow-[0_0_18px_rgba(224,179,84,0.28)] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>
+              {mp.p2pBusy
+                ? '開房中…'
+                : `一鍵開房（${createMode === 'coop' ? '合作' : '競技'}·${STAGES[createStage].name}）`}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Create Room Panel */}
         <div className="lg:col-span-7 hd2d-panel rounded-lg p-5 space-y-4">
           <h2 className="font-display text-lg font-bold text-[#e0b354]">建立新房間</h2>

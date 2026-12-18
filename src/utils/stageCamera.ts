@@ -5,6 +5,8 @@
  */
 
 export type CameraImpulseKind =
+  | 'word_hit'
+  | 'word_heavy'
   | 'word_weak'
   | 'bible'
   | 'break'
@@ -18,7 +20,8 @@ export type CameraImpulseKind =
   | 'ultimate_bard'
   | 'cutin_lock'
   | 'boss_heavy'
-  | 'multihit_tick';
+  | 'multihit_tick'
+  | 'finisher';
 
 export interface CameraImpulseOptions {
   kind: CameraImpulseKind;
@@ -52,18 +55,44 @@ interface ImpulseSpec {
 }
 
 const IMPULSE_SPECS: Record<CameraImpulseKind, ImpulseSpec> = {
-  word_weak: {
-    kickX: 4.5,
-    kickY: -1.5,
-    shakeAmpX: 3.5,
-    shakeAmpY: 2.2,
+  word_hit: {
+    kickX: 4.8,
+    kickY: -1.4,
+    shakeAmpX: 3.4,
+    shakeAmpY: 2.0,
     zoomPunch: 0.011,
     rotDeg: 0.22,
-    freqX: 54,
-    freqY: 46,
-    damping: 12.5,
-    hitStopMs: 0,
-    durationMs: 320,
+    freqX: 62,
+    freqY: 52,
+    damping: 14.2,
+    hitStopMs: 16,
+    durationMs: 260,
+  },
+  word_heavy: {
+    kickX: 7.4,
+    kickY: 2.2,
+    shakeAmpX: 5.8,
+    shakeAmpY: 3.4,
+    zoomPunch: 0.018,
+    rotDeg: 0.36,
+    freqX: 58,
+    freqY: 48,
+    damping: 11.4,
+    hitStopMs: 24,
+    durationMs: 360,
+  },
+  word_weak: {
+    kickX: 8.6,
+    kickY: -2.4,
+    shakeAmpX: 6.8,
+    shakeAmpY: 4.2,
+    zoomPunch: 0.022,
+    rotDeg: 0.44,
+    freqX: 56,
+    freqY: 48,
+    damping: 10.2,
+    hitStopMs: 28,
+    durationMs: 420,
   },
   bible: {
     kickX: 5.5,
@@ -240,6 +269,19 @@ const IMPULSE_SPECS: Record<CameraImpulseKind, ImpulseSpec> = {
     hitStopMs: 0,
     durationMs: 280,
   },
+  finisher: {
+    kickX: 16.0,
+    kickY: 9.0,
+    shakeAmpX: 14.0,
+    shakeAmpY: 11.0,
+    zoomPunch: 0.075,
+    rotDeg: 1.1,
+    freqX: 34,
+    freqY: 28,
+    damping: 3.6,
+    hitStopMs: 115,
+    durationMs: 1150,
+  },
 };
 
 interface ActiveImpulse {
@@ -268,6 +310,21 @@ export function getUltimateCameraKind(
       return 'ultimate_bard';
     default:
       return 'ultimate';
+  }
+}
+
+/**
+ * Triggers short tactile vibration on supported mobile/touch hardware while
+ * gracefully no-oping on desktop browsers or when prefers-reduced-motion is set.
+ */
+export function triggerHaptic(pattern: number | number[]): void {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (typeof navigator.vibrate !== 'function') return;
+  try {
+    navigator.vibrate(pattern);
+  } catch {
+    // Ignore blocked vibration calls outside user-gesture contexts
   }
 }
 
@@ -377,7 +434,7 @@ export class StageCameraController {
     // Smooth soft-clamp so overlapping multiplayer ultimates never clip outside viewport bounds
     const clampedX = Math.max(-20, Math.min(20, totalX));
     const clampedY = Math.max(-17, Math.min(17, totalY));
-    const clampedZoom = Math.min(0.062, Math.max(0, totalZoom));
+    const clampedZoom = Math.min(0.082, Math.max(0, totalZoom));
     const clampedRot = Math.max(-1.25, Math.min(1.25, totalRot));
 
     el.style.transform = `translate3d(${clampedX.toFixed(2)}px, ${clampedY.toFixed(2)}px, 0) scale(${(1 + clampedZoom).toFixed(4)}) rotate(${clampedRot.toFixed(3)}deg)`;

@@ -1,3 +1,9 @@
+import {
+  MOE_FIRE_RADICAL_SET,
+  MOE_HEART_RADICAL_SET,
+  MOE_SPEECH_RADICAL_SET,
+  MOE_WATER_RADICAL_SET,
+} from './radicalWeaknesses.ts';
 import type {
   DictionarySettings,
   Weakness,
@@ -43,9 +49,28 @@ export function decomposeSyllableToAtoms(syllable: string): string[] {
   return atoms;
 }
 
+/** Official Taiwan MOE Dictionary (教育部國語辭典／萌典) radical sets for Boss-signature weaknesses */
+export const WEAKNESS_THEME_CHAR_SETS: Record<string, Set<string>> = {
+  fire_light: MOE_FIRE_RADICAL_SET, // 古樹王：火部（175 字）
+  water_ice: MOE_WATER_RADICAL_SET, // 石像龍：水部（572 字）
+  heart_love: MOE_HEART_RADICAL_SET, // 律法巨像：心部（348 字）
+  voice_word: MOE_SPEECH_RADICAL_SET, // 巴別巨獸：言部（242 字）
+};
+
 export function getInitialOfSyllable(syllable: string): string | null {
   if (!syllable) return null;
   return INITIAL_SET.has(syllable[0]) ? syllable[0] : null;
+}
+
+/** Collects all Zhuyin symbols on the rune board that directly assist hitting active Boss weaknesses */
+export function getWeaknessHighlightSymbols(weaknesses: Weakness[]): string[] {
+  const syms = new Set<string>();
+  for (const w of weaknesses) {
+    if (w.kind === 'initial' && w.value && ALL_ZHUYIN_SYMBOLS.has(w.value)) {
+      syms.add(w.value);
+    }
+  }
+  return Array.from(syms);
 }
 
 export function getSymbolKind(sym: string): 'initial' | 'medial' | 'final' | 'wildcard' {
@@ -564,7 +589,13 @@ export function getCategoryLabel(category: WordCategory): string {
 }
 
 export function doesWordHitWeakness(
-  entry: { category: WordCategory; isBible?: boolean; isIdiom?: boolean; syllables: string[] },
+  entry: {
+    word?: string;
+    category: WordCategory;
+    isBible?: boolean;
+    isIdiom?: boolean;
+    syllables: string[];
+  },
   weakness: Weakness,
 ): boolean {
   if (weakness.kind === 'category') {
@@ -579,11 +610,25 @@ export function doesWordHitWeakness(
   if (weakness.kind === 'initial') {
     return entry.syllables.some((syl) => getInitialOfSyllable(syl) === weakness.value);
   }
+  if (weakness.kind === 'theme') {
+    const charSet = WEAKNESS_THEME_CHAR_SETS[weakness.value];
+    if (!charSet || !entry.word) return false;
+    for (const ch of entry.word) {
+      if (charSet.has(ch)) return true;
+    }
+    return false;
+  }
   return false;
 }
 
 export function getHitWeaknesses(
-  entry: { category: WordCategory; isBible?: boolean; isIdiom?: boolean; syllables: string[] },
+  entry: {
+    word?: string;
+    category: WordCategory;
+    isBible?: boolean;
+    isIdiom?: boolean;
+    syllables: string[];
+  },
   weaknesses: Weakness[],
 ): Weakness[] {
   return weaknesses.filter((w) => doesWordHitWeakness(entry, w));
@@ -818,12 +863,10 @@ export function unlockNextZhuyinSymbol(
 
   let chosen: string | null = null;
 
-  const missingWeakInitials = targetWeaknesses
-    .filter((w) => w.kind === 'initial' && INITIAL_SET.has(w.value) && !owned.has(w.value))
-    .map((w) => w.value);
+  const missingWeakSymbols = getWeaknessHighlightSymbols(targetWeaknesses).filter((sym) => !owned.has(sym));
 
-  if (missingWeakInitials.length > 0 && Math.random() < 0.5) {
-    chosen = missingWeakInitials[Math.floor(Math.random() * missingWeakInitials.length)];
+  if (missingWeakSymbols.length > 0 && Math.random() < 0.5) {
+    chosen = missingWeakSymbols[Math.floor(Math.random() * missingWeakSymbols.length)];
   }
 
   if (!chosen) {

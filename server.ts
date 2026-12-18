@@ -12,11 +12,11 @@ import {
   createInitialBattleState,
   getEffectivePoolForVerification,
   isRevivingTeammate,
-  patLambPet,
   pickBotSkillToCast,
   pickBotWordToSubmit,
   redrawPersonalPool,
   sanitizeBattleForPlayer,
+  sendBattlePing,
   setReviveTarget,
   submitHeroWord,
   syncBotReviveChannels,
@@ -717,6 +717,25 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
     return;
   }
 
+  if (msg.type === 'room:rematch') {
+    if (room.hostPlayerId !== session.playerId) return;
+    stopBattleTickLoop(state);
+    dedupeTeamJobs(room.slots);
+    room.status = 'battle';
+    state.battle = createInitialBattleState({
+      mode: room.mode,
+      stageId: room.stageId,
+      dictSettings: room.dictSettings,
+      slots: room.slots,
+    });
+
+    broadcastRoomState(room.code);
+    broadcastRoomList();
+    broadcastBattleState(room.code);
+    startBattleTickLoop(room.code);
+    return;
+  }
+
   if (msg.type === 'room:next_stage') {
     if (room.hostPlayerId !== session.playerId) return;
     if (room.mode !== 'coop' || !state.battle || state.battle.status !== 'victory') return;
@@ -871,8 +890,12 @@ async function handleMessage(session: ClientSession, msg: ClientWsMessage) {
     return;
   }
 
-  if (msg.type === 'battle:pat_lamb') {
-    const nextBattle = patLambPet(state.battle, mySlot.id, msg.petId);
+  if (msg.type === 'battle:ping') {
+    const nextBattle = sendBattlePing(state.battle, {
+      actorId: mySlot.id,
+      kind: msg.kind,
+      targetId: msg.targetId,
+    });
     if (nextBattle !== state.battle) {
       state.battle = nextBattle;
       broadcastBattleState(room.code);

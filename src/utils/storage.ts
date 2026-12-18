@@ -1,9 +1,10 @@
 import {
   DEFAULT_LAMB_SKILL_BY_STAGE,
   LAMB_STAGE_ORDER,
+  isLambStageId,
   isValidLambSkillId,
 } from '../shared/lambPets.ts';
-import type { EquippedLambPet, LambSkillId, StageId } from '../shared/types.ts';
+import type { EquippedLambPet, LambSkillId, LambStageId } from '../shared/types.ts';
 
 const NICKNAME_KEY = 'zhuyin_travelers_nickname_v1';
 const PLAYER_ID_KEY = 'zhuyin_travelers_player_id_v1';
@@ -41,13 +42,9 @@ export function getOrCreatePlayerId(): string {
 const RESCUED_LAMBS_KEY = 'zhuyin_travelers_rescued_lambs_v1';
 
 export interface RescuedLambProgress {
-  rescuedStageIds: StageId[];
+  rescuedStageIds: LambStageId[];
   totalRescues: number;
-  equippedSkills: Partial<Record<StageId, LambSkillId>>;
-}
-
-function isStageId(val: unknown): val is StageId {
-  return val === 'ancient_forest' || val === 'ember_ruins' || val === 'astral_sanctum';
+  equippedSkills: Partial<Record<LambStageId, LambSkillId>>;
 }
 
 function saveRescuedLambs(next: RescuedLambProgress): void {
@@ -64,7 +61,7 @@ export function loadRescuedLambs(): RescuedLambProgress {
     if (!raw) return { rescuedStageIds: [], totalRescues: 0, equippedSkills: {} };
     const parsed = JSON.parse(raw) as Partial<RescuedLambProgress>;
     const rescuedStageIds = Array.isArray(parsed.rescuedStageIds)
-      ? parsed.rescuedStageIds.filter(isStageId)
+      ? parsed.rescuedStageIds.filter(isLambStageId)
       : [];
     const totalRescues =
       typeof parsed.totalRescues === 'number' && Number.isFinite(parsed.totalRescues)
@@ -74,7 +71,7 @@ export function loadRescuedLambs(): RescuedLambProgress {
       parsed.equippedSkills && typeof parsed.equippedSkills === 'object'
         ? parsed.equippedSkills
         : {};
-    const equippedSkills: Partial<Record<StageId, LambSkillId>> = {};
+    const equippedSkills: Partial<Record<LambStageId, LambSkillId>> = {};
     for (const st of LAMB_STAGE_ORDER) {
       const candidate = (rawEquipped as Record<string, unknown>)[st];
       if (isValidLambSkillId(candidate)) {
@@ -89,12 +86,12 @@ export function loadRescuedLambs(): RescuedLambProgress {
   }
 }
 
-export function recordRescuedLamb(stageId: StageId): RescuedLambProgress {
+export function recordRescuedLamb(stageId: LambStageId): RescuedLambProgress {
   const current = loadRescuedLambs();
   const rescuedStageIds = current.rescuedStageIds.includes(stageId)
     ? current.rescuedStageIds
     : [...current.rescuedStageIds, stageId];
-  const equippedSkills: Partial<Record<StageId, LambSkillId>> = {
+  const equippedSkills: Partial<Record<LambStageId, LambSkillId>> = {
     ...current.equippedSkills,
     ...(current.equippedSkills[stageId]
       ? {}
@@ -110,7 +107,7 @@ export function recordRescuedLamb(stageId: StageId): RescuedLambProgress {
 }
 
 export function setLambEquippedSkill(
-  stageId: StageId,
+  stageId: LambStageId,
   skillId: LambSkillId,
 ): RescuedLambProgress {
   const current = loadRescuedLambs();
@@ -135,3 +132,94 @@ export function getEquippedLambPets(progress?: RescuedLambProgress): EquippedLam
   }
   return pets;
 }
+
+export function isAbyssUnlocked(progress?: RescuedLambProgress): boolean {
+  const p = progress ?? loadRescuedLambs();
+  return LAMB_STAGE_ORDER.every((st) => p.rescuedStageIds.includes(st));
+}
+
+const BOSS_AWAKENING_CODEX_KEY = 'zhuyin_travelers_boss_awakening_codex_v1';
+
+export interface BossCodexEntry {
+  maxPhaseSeen: 0 | 1 | 2 | 3;
+  victories: number;
+  lastUpdatedAt: number;
+}
+
+export type BossAwakeningCodex = Partial<Record<'ancient_forest' | 'ember_ruins' | 'astral_sanctum' | 'babel_abyss', BossCodexEntry>>;
+
+const VALID_CODEX_STAGES = new Set(['ancient_forest', 'ember_ruins', 'astral_sanctum', 'babel_abyss']);
+
+export function loadBossAwakeningCodex(): BossAwakeningCodex {
+  try {
+    const raw = localStorage.getItem(BOSS_AWAKENING_CODEX_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Partial<BossCodexEntry>>;
+    const result: BossAwakeningCodex = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!VALID_CODEX_STAGES.has(k) || !v || typeof v !== 'object') continue;
+      const phase =
+        v.maxPhaseSeen === 3 || v.maxPhaseSeen === 2 || v.maxPhaseSeen === 1
+          ? v.maxPhaseSeen
+          : 0;
+      const victories =
+        typeof v.victories === 'number' && Number.isFinite(v.victories)
+          ? Math.max(0, Math.floor(v.victories))
+          : 0;
+      result[k as keyof BossAwakeningCodex] = {
+        maxPhaseSeen: phase,
+        victories,
+        lastUpdatedAt: typeof v.lastUpdatedAt === 'number' ? v.lastUpdatedAt : Date.now(),
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveBossAwakeningCodex(next: BossAwakeningCodex): void {
+  try {
+    localStorage.setItem(BOSS_AWAKENING_CODEX_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function recordBossPhaseEncounter(
+  stageId: 'ancient_forest' | 'ember_ruins' | 'astral_sanctum' | 'babel_abyss',
+  phase: 1 | 2 | 3,
+): BossAwakeningCodex {
+  const current = loadBossAwakeningCodex();
+  const prev = current[stageId] ?? { maxPhaseSeen: 0, victories: 0, lastUpdatedAt: Date.now() };
+  if (phase <= prev.maxPhaseSeen) return current;
+  const next: BossAwakeningCodex = {
+    ...current,
+    [stageId]: {
+      ...prev,
+      maxPhaseSeen: phase,
+      lastUpdatedAt: Date.now(),
+    },
+  };
+  saveBossAwakeningCodex(next);
+  return next;
+}
+
+export function recordBossVictory(
+  stageId: 'ancient_forest' | 'ember_ruins' | 'astral_sanctum' | 'babel_abyss',
+): BossAwakeningCodex {
+  const current = loadBossAwakeningCodex();
+  const prev = current[stageId] ?? { maxPhaseSeen: 1, victories: 0, lastUpdatedAt: Date.now() };
+  const minClearedPhase: 2 | 3 = stageId === 'babel_abyss' ? 3 : 2;
+  const next: BossAwakeningCodex = {
+    ...current,
+    [stageId]: {
+      maxPhaseSeen: Math.max(prev.maxPhaseSeen, minClearedPhase) as 0 | 1 | 2 | 3,
+      victories: prev.victories + 1,
+      lastUpdatedAt: Date.now(),
+    },
+  };
+  saveBossAwakeningCodex(next);
+  return next;
+}
+

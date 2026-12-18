@@ -7,11 +7,11 @@ import {
   createInitialBattleState,
   getEffectivePoolForVerification,
   isRevivingTeammate,
-  patLambPet,
   pickBotSkillToCast,
   pickBotWordToSubmit,
   redrawPersonalPool,
   sanitizeBattleForPlayer,
+  sendBattlePing,
   setReviveTarget,
   submitHeroWord,
   syncBotReviveChannels,
@@ -19,6 +19,7 @@ import {
 } from '../shared/battleEngine.ts';
 import { getNextStage } from '../shared/jobs.ts';
 import type {
+  BattlePingKind,
   BattleState,
   DictionarySettings,
   GameRoom,
@@ -70,7 +71,7 @@ type GuestToHostMsg =
   | { type: 'p2p:redraw_pool'; playerId: string }
   | { type: 'p2p:toggle_pause'; playerId: string }
   | { type: 'p2p:set_revive'; playerId: string; targetId: string | null }
-  | { type: 'p2p:pat_lamb'; playerId: string; petId: string };
+  | { type: 'p2p:send_ping'; playerId: string; kind: BattlePingKind; targetId?: string };
 
 type HostToGuestMsg =
   | { type: 'p2p:room'; room: GameRoom }
@@ -149,6 +150,7 @@ export interface PeerMultiplayerEngine {
   setBotJob: (slotId: string, jobId: JobId) => void;
   removeBot: (slotId: string) => void;
   startRoomBattle: () => void;
+  rematchBattle: () => void;
   startNextStage: () => void;
   returnToLobby: () => void;
   togglePause: () => void;
@@ -156,7 +158,7 @@ export interface PeerMultiplayerEngine {
   submitWord: (word: string, targetId?: string) => void;
   castSkill: (params: { skillId: string; targetId?: string }) => void;
   setReviveTarget: (targetId: string | null) => void;
-  patLamb: (petId: string) => void;
+  sendPing: (kind: BattlePingKind, targetId?: string) => void;
 }
 
 export function usePeerMultiplayer(
@@ -461,8 +463,12 @@ export function usePeerMultiplayer(
         }
         return;
       }
-      if (msg.type === 'p2p:pat_lamb') {
-        const nextBattle = patLambPet(curBattle, actorSlot.id, msg.petId);
+      if (msg.type === 'p2p:send_ping') {
+        const nextBattle = sendBattlePing(curBattle, {
+          actorId: actorSlot.id,
+          kind: msg.kind,
+          targetId: msg.targetId,
+        });
         if (nextBattle !== curBattle) {
           broadcastBattle(nextBattle, curRoom);
         }
@@ -996,6 +1002,12 @@ export function usePeerMultiplayer(
 
   const startRoomBattle = useCallback(() => launchStage(), [launchStage]);
 
+  const rematchBattle = useCallback(() => {
+    const cur = roomRef.current;
+    if (!cur || roleRef.current !== 'host') return;
+    launchStage(cur.stageId);
+  }, [launchStage]);
+
   const startNextStage = useCallback(() => {
     const cur = roomRef.current;
     if (!cur || roleRef.current !== 'host') return;
@@ -1084,10 +1096,10 @@ export function usePeerMultiplayer(
     [playerId, sendGuest, broadcastBattle],
   );
 
-  const patLamb = useCallback(
-    (petId: string) => {
+  const sendPing = useCallback(
+    (kind: BattlePingKind, targetId?: string) => {
       if (roleRef.current === 'guest') {
-        sendGuest({ type: 'p2p:pat_lamb', playerId, petId });
+        sendGuest({ type: 'p2p:send_ping', playerId, kind, targetId });
         return;
       }
       const cur = roomRef.current;
@@ -1095,7 +1107,7 @@ export function usePeerMultiplayer(
       if (!cur || !curB || curB.status !== 'ongoing' || curB.paused) return;
       const mySlot = cur.slots.find((s) => s.playerId === playerId);
       if (!mySlot) return;
-      const next = patLambPet(curB, mySlot.id, petId);
+      const next = sendBattlePing(curB, { actorId: mySlot.id, kind, targetId });
       if (next !== curB) {
         broadcastBattle(next, cur);
       }
@@ -1218,6 +1230,7 @@ export function usePeerMultiplayer(
     setBotJob,
     removeBot,
     startRoomBattle,
+    rematchBattle,
     startNextStage,
     returnToLobby,
     togglePause,
@@ -1225,6 +1238,6 @@ export function usePeerMultiplayer(
     submitWord,
     castSkill,
     setReviveTarget: setReviveChannel,
-    patLamb,
+    sendPing,
   };
 }

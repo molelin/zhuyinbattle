@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { JobId } from '../shared/types.ts';
+import {
+  preloadBabelBossSprites,
+  useBabelBossSpriteUrl,
+} from '../utils/babelBossSprites.ts';
+import {
+  getBossEvolutionMetaByMonsterKey,
+  isAwakenedBossKey,
+  preloadAwakenedBossSprites,
+  useAwakenedBossSpriteUrl,
+  type AwakenedBossKey,
+} from '../utils/bossAwakenedSprites.ts';
 
 export type SpritePose = 'normal' | 'hit' | 'attack';
 
@@ -179,6 +190,8 @@ export function preloadHitSprites(): void {
     img.decoding = 'async';
     img.src = url;
   }
+  preloadBabelBossSprites();
+  preloadAwakenedBossSprites();
 }
 
 const FALLBACK_JOB_SPRITES: Record<JobId, PixelGrid> = {
@@ -263,6 +276,376 @@ const FALLBACK_BOSS_SPRITE: PixelGrid = {
     'KKKKKK....KKKKKK',
   ],
 };
+
+const BABEL_LEVIATHAN_GRID: PixelGrid = {
+  palette: {
+    '.': '',
+    K: '#090512',
+    D: '#1e1036',
+    P: '#4c1d95',
+    V: '#7e22ce',
+    M: '#c026d3',
+    F: '#e879f9',
+    G: '#d97706',
+    Y: '#facc15',
+    W: '#fef08a',
+    R: '#dc2626',
+    C: '#fb7185',
+    S: '#334155',
+    L: '#64748b',
+  },
+  rows: [
+    '........Y....YY....Y........',
+    '.......KYK..KWWK..KYK.......',
+    '.......KPK.KGGGGK.KPK.......',
+    '......KPVPKKDDDDKKPVPK......',
+    '....Y.KVVVVDPPPPDVVVVK.Y....',
+    '...KFK.KPPPDMMMMDPPPK.KFK...',
+    '..KMVPKKDDPFFFFFFPDDKKPVMK..',
+    '.KMVVVPKDDPMMMMMMPDDKPVVVMK.',
+    'KMVVPPVKDDPPRRRRPPDDKVPPVVMK',
+    'KMVPKDPKDDPRCWWRPPDDKPDKPVMK',
+    'KMPK.KPKDDPRWYYWRPDDKPK.KPMK',
+    'KMK..KPKDDPRCWWRPPDDKPK..KMK',
+    'KK...KPKDDPPRRRRPPDDKPK...KK',
+    '....KYKKDDPPGGGGPPDDKKYK....',
+    '...KGPKKDDDPLLLLPDKKKPGK....',
+    '..KVVPKKDDDDSSSSDDDDKPVVK...',
+    '..KMVPKKDVVDPPPPDDVDKPVMK...',
+    '...KPK.KDVVDMMMMDVVDK.KPK...',
+    '...KK..KDVVDFYYFDVVDK..KK...',
+    '.......KDVVDPMMPDVVDK.......',
+    '.......KDDVDPPPPDDVDK.......',
+    '......KDDDVKPPPPKVDDDK......',
+    '......KDDK.KVVVVK.KDDK......',
+    '.....KDDK..KVMMVK..KDDK.....',
+    '.....KKK...KVK.VK...KKK.....',
+    '...........KK..KK...........',
+  ],
+};
+
+// Phase 2 Form: 裂界吞噬態 — 封印碎裂、雙翼展開、軀幹裂開深淵巨顎與漂浮碎塔
+const BABEL_LEVIATHAN_PHASE2_GRID: PixelGrid = {
+  palette: {
+    '.': '',
+    K: '#07030f',
+    D: '#1a0b2e',
+    P: '#4c1d95',
+    V: '#7e22ce',
+    M: '#c026d3',
+    F: '#e879f9',
+    G: '#d97706',
+    Y: '#facc15',
+    W: '#fef9c3',
+    R: '#e11d48',
+    C: '#fb7185',
+    O: '#f97316',
+    S: '#27273a',
+  },
+  rows: [
+    '....Y.....K..YY..K.....Y....',
+    '...KFK...KPKKWWKKPK...KFK...',
+    '..KMVK...KVVGGGGVVK...KVMK..',
+    '.KMVVPK.KPVVDDDDVVPK.KPVVMK.',
+    'KMVVPPVKDPPPMMMMPPPDKVPPVVMK',
+    'KMVPKVPKDDPFFFFFFPDDKPVKPVMK',
+    'KMPK.KPKDDPMMMMMMPDDKPK.KPMK',
+    'KMK.KYPKDDPRRRRRRPDDKPYK.KMK',
+    'KK..KFPKDDPRCWWRPPDDKPFK..KK',
+    '...KMVPKDDPRWYYWRPDDKPVMK...',
+    '..KMVVPKDDPRCWWRPPDDKPVVMK..',
+    '.KMVPPVKDDPPRRRRPPDDKVPPVMK.',
+    'KMVPKDPKDDKKGWWGKKDDKPDKPVMK',
+    'KMPK.KPKDKW.KRRK.WKDKPK.KPMK',
+    'KMK..KPKDKRCRKKRCRKDKPK..KMK',
+    'KK...KPKDKRRYWWYRRKDKPK...KK',
+    '....KYPKDKRCRKKRCRKDKPYK....',
+    '...KMVPKDKW.KRRK.WKDKPVMK...',
+    '..KMVK.KDDKKGGGGKKDDK.KVMK..',
+    '..KPK..KDVVDPPPPDVVDK..KPK..',
+    '..KK...KDVVDMFFMDVVDK...KK..',
+    '.......KDVVDPOOPDVVDK.......',
+    '......KDDDVKPMMPKVDDDK......',
+    '......KDDK.KVVVVK.KDDK......',
+    '.....KDDK..KVMVVK..KDDK.....',
+    '....KDFK...KPKKPK...KFDK....',
+    '....KKK....KK..KK....KKK....',
+  ],
+};
+
+// Phase 3 Form: 終末崩滅態 — 六翼熾天巴別、日蝕聖環、千目虛空核心與白金聖焰
+const BABEL_LEVIATHAN_PHASE3_GRID: PixelGrid = {
+  palette: {
+    '.': '',
+    K: '#05020b',
+    D: '#19082b',
+    P: '#581c87',
+    V: '#9333ea',
+    M: '#d946ef',
+    F: '#f5d0fe',
+    G: '#f59e0b',
+    Y: '#fde047',
+    W: '#ffffff',
+    R: '#f43f5e',
+    C: '#fda4af',
+    O: '#fb923c',
+  },
+  rows: [
+    '.........Y..YYYY..Y.........',
+    '.......KYK.KGWWGK.KYK.......',
+    '.....YKPPKKGYYYYGKKPPKY.....',
+    '....KFKVVPKGYKKYGKVPKFK.....',
+    '..YKMVVVPPKDDWWDDKPPVVVMKY..',
+    '.KFKMVPPVVKDPMMPDKVVPPVMKFK.',
+    'KMVVVPKPVVKDFWWFDKVVPkPVVVMK'.replace('k', 'K'),
+    'KMVPPVKDPKDDPRRPDDKPDKVPPVMK',
+    'KMPKPVKDPKDRWYYWRDKPDKVPKPMK',
+    'KMK.KVKDPKDRWYYWRDKPDKVK.KMK',
+    'KK.KYVKDPKDDPRRPDDKPDKVYK.KK',
+    '..KMVVKDDPKPGGGGPKPDDKVVMK..',
+    '.KMVPPKDDPKWKRKWKWKPDDKPPVMK',
+    'KMVPKDKDDPKRRYWRRKPDDKDKPVMK',
+    'KMPK.K.KDDPRYWWYRPDDK.K.KPMK',
+    'KMK.KYKKDDPRRYYRRPDDKKYK.KMK',
+    'KK.KMVPKDDPKWKRKWKPDDKPVMK.K',
+    '..KMVVPKDDPPGGGGPPDDKPVVMK..',
+    '.KMVPPVKDDVVFFFFVVDDKVPPVMK.',
+    'KMVPKDPKDDVVMYYMVVDDKPDKPVMK',
+    'KMPK.KPKDDVVPWWPVVDDKPK.KPMK',
+    'KMK..KPK.KDVVMMVVDK.KPK..KMK',
+    'KK...KPK.KDDVPPVDDK.KPK...KK',
+    '.....KYK..KDDVVDDK..KYK.....',
+    '.....KK...KDDMMDDK...KK.....',
+    '.........KDDKPPKDDK.........',
+    '........KDFK.KK.KFDK........',
+    '........KKK......KKK........',
+  ],
+};
+
+export function getBabelLeviathanFormLabel(bossPhase: 1 | 2 | 3 = 1): string {
+  if (bossPhase === 3) return '終末崩滅態';
+  if (bossPhase === 2) return '裂界吞噬態';
+  return '封印聖塔態';
+}
+
+function renderBabelLeviathanSvg(
+  size: number,
+  flipHorizontal: boolean,
+  pose: SpritePose,
+  bossPhase: 1 | 2 | 3 = 1,
+) {
+  const grid =
+    bossPhase === 3
+      ? BABEL_LEVIATHAN_PHASE3_GRID
+      : bossPhase === 2
+        ? BABEL_LEVIATHAN_PHASE2_GRID
+        : BABEL_LEVIATHAN_GRID;
+  const height = grid.rows.length;
+  const width = grid.rows[0]?.length ?? 28;
+  const formLabel = getBabelLeviathanFormLabel(bossPhase);
+
+  const phaseScale = bossPhase === 3 ? 1.1 : bossPhase === 2 ? 1.05 : 1.0;
+  const atkScale = pose === 'attack' ? phaseScale * 1.06 : phaseScale;
+
+  const poseFilter =
+    pose === 'hit'
+      ? 'drop-shadow(0 12px 14px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 20px rgba(244, 114, 182, 0.95)) brightness(1.5)'
+      : pose === 'attack'
+        ? bossPhase === 3
+          ? 'drop-shadow(0 18px 22px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 28px rgba(250, 204, 21, 0.95)) drop-shadow(0 0 18px rgba(232, 121, 249, 0.95)) brightness(1.24)'
+          : 'drop-shadow(0 16px 18px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 22px rgba(232, 121, 249, 0.88)) drop-shadow(0 0 12px rgba(250, 204, 21, 0.72)) brightness(1.18)'
+        : bossPhase === 3
+          ? 'drop-shadow(0 18px 22px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 20px rgba(232, 121, 249, 0.78)) drop-shadow(0 0 12px rgba(250, 204, 21, 0.58))'
+          : bossPhase === 2
+            ? 'drop-shadow(0 16px 20px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 18px rgba(225, 29, 72, 0.65)) drop-shadow(0 0 10px rgba(192, 38, 211, 0.55))'
+            : 'drop-shadow(0 16px 18px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 14px rgba(192, 38, 211, 0.55))';
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${width} ${height}`}
+      shapeRendering="crispEdges"
+      className="pixel-art select-none pointer-events-none transition-transform duration-300"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        transform: flipHorizontal
+          ? `scaleX(${-atkScale}) scaleY(${atkScale})`
+          : atkScale !== 1
+            ? `scale(${atkScale})`
+            : undefined,
+        filter: poseFilter,
+      }}
+      role="img"
+      aria-label={`沉默巴別・吞言巨獸（${formLabel}）像素立繪`}
+    >
+      {grid.rows.map((row, y) =>
+        row.split('').map((ch, x) => {
+          let fill = grid.palette[ch];
+          if (!fill) return null;
+          if (pose === 'attack' && (ch === 'R' || ch === 'C')) {
+            fill = bossPhase === 3 ? '#ffffff' : '#facc15';
+          }
+          if (pose === 'hit' && (ch === 'V' || ch === 'M')) fill = '#fdf4ff';
+          return <rect key={`${x}_${y}`} x={x} y={y} width={1} height={1} fill={fill} />;
+        }),
+      )}
+    </svg>
+  );
+}
+
+function BabelLeviathanHd2dSprite({
+  size,
+  flipHorizontal,
+  pose,
+  bossPhase = 1,
+}: {
+  size: number;
+  flipHorizontal: boolean;
+  pose: SpritePose;
+  bossPhase?: 1 | 2 | 3;
+}) {
+  const spriteUrl = useBabelBossSpriteUrl(bossPhase);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    preloadBabelBossSprites();
+  }, []);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [bossPhase, spriteUrl]);
+
+  if (!spriteUrl || imgFailed) {
+    return renderBabelLeviathanSvg(size, flipHorizontal, pose, bossPhase);
+  }
+
+  const formLabel = getBabelLeviathanFormLabel(bossPhase);
+  const phaseScale = bossPhase === 3 ? 1.09 : bossPhase === 2 ? 1.05 : 1.0;
+  const poseScale = pose === 'attack' ? phaseScale * 1.06 : phaseScale;
+
+  const poseFilter =
+    pose === 'hit'
+      ? 'drop-shadow(0 14px 16px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 22px rgba(244, 114, 182, 0.95)) brightness(1.42)'
+      : pose === 'attack'
+        ? bossPhase === 3
+          ? 'drop-shadow(0 18px 22px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 26px rgba(250, 204, 21, 0.92)) drop-shadow(0 0 18px rgba(232, 121, 249, 0.92)) brightness(1.2)'
+          : 'drop-shadow(0 16px 18px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 22px rgba(232, 121, 249, 0.88)) drop-shadow(0 0 12px rgba(250, 204, 21, 0.7)) brightness(1.16)'
+        : bossPhase === 3
+          ? 'drop-shadow(0 18px 22px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 18px rgba(232, 121, 249, 0.72)) drop-shadow(0 0 12px rgba(250, 204, 21, 0.56))'
+          : bossPhase === 2
+            ? 'drop-shadow(0 16px 20px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 18px rgba(225, 29, 72, 0.62)) drop-shadow(0 0 10px rgba(192, 38, 211, 0.52))'
+            : 'drop-shadow(0 16px 18px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 14px rgba(192, 38, 211, 0.55))';
+
+  return (
+    <img
+      src={spriteUrl}
+      alt={`沉默巴別・吞言巨獸（${formLabel}）HD-2D 立繪`}
+      width={size}
+      height={size}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={() => setImgFailed(true)}
+      className="select-none object-contain pointer-events-none transition-transform duration-300"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        transform: flipHorizontal
+          ? `scaleX(${-poseScale}) scaleY(${poseScale})`
+          : poseScale !== 1
+            ? `scale(${poseScale})`
+            : undefined,
+        filter: poseFilter,
+      }}
+    />
+  );
+}
+
+export function getBossFormLabel(
+  monsterKey?: string,
+  bossPhase: 1 | 2 | 3 = 1,
+): string {
+  const meta = getBossEvolutionMetaByMonsterKey(monsterKey);
+  if (!meta) return bossPhase >= 2 ? '狂暴覺醒態' : '通常形態';
+  if (bossPhase === 3 && meta.phase3FormLabel) return meta.phase3FormLabel;
+  if (bossPhase >= 2) return meta.phase2FormLabel;
+  return meta.phase1FormLabel;
+}
+
+function AwakenedBossHd2dSprite({
+  bossKey,
+  size,
+  flipHorizontal,
+  pose,
+  fallbackNode,
+}: {
+  bossKey: AwakenedBossKey;
+  size: number;
+  flipHorizontal: boolean;
+  pose: SpritePose;
+  fallbackNode: React.ReactNode;
+}) {
+  const spriteUrl = useAwakenedBossSpriteUrl(bossKey);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    preloadAwakenedBossSprites();
+  }, []);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [bossKey, spriteUrl]);
+
+  if (!spriteUrl || imgFailed) {
+    return <>{fallbackNode}</>;
+  }
+
+  const meta = getBossEvolutionMetaByMonsterKey(bossKey);
+  const formLabel = meta?.phase2FormLabel ?? '覺醒二階段';
+  const rimPrimary =
+    bossKey === 'forest_treant'
+      ? 'rgba(74, 222, 128, 0.78)'
+      : bossKey === 'ember_drake'
+        ? 'rgba(249, 115, 22, 0.86)'
+        : 'rgba(56, 189, 248, 0.85)';
+  const rimSecondary =
+    bossKey === 'forest_treant'
+      ? 'rgba(250, 204, 21, 0.56)'
+      : bossKey === 'ember_drake'
+        ? 'rgba(250, 204, 21, 0.65)'
+        : 'rgba(250, 204, 21, 0.62)';
+
+  const baseScale = 1.07;
+  const poseScale = pose === 'attack' ? baseScale * 1.07 : baseScale;
+  const poseFilter =
+    pose === 'hit'
+      ? `drop-shadow(0 14px 16px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 24px ${rimPrimary}) brightness(1.42)`
+      : pose === 'attack'
+        ? `drop-shadow(0 18px 22px rgba(0, 0, 0, 0.94)) drop-shadow(0 0 26px ${rimPrimary}) drop-shadow(0 0 16px ${rimSecondary}) brightness(1.18)`
+        : `drop-shadow(0 16px 20px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 18px ${rimPrimary}) drop-shadow(0 0 10px ${rimSecondary})`;
+
+  return (
+    <img
+      src={spriteUrl}
+      alt={`${formLabel} HD-2D 覺醒像素立繪`}
+      width={size}
+      height={size}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={() => setImgFailed(true)}
+      className="select-none object-contain pointer-events-none transition-transform duration-300"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        transform: flipHorizontal
+          ? `scaleX(${-poseScale}) scaleY(${poseScale})`
+          : `scale(${poseScale})`,
+        filter: poseFilter,
+      }}
+    />
+  );
+}
 
 function renderFallbackSvg(grid: PixelGrid, size: number, flipHorizontal: boolean) {
   const height = grid.rows.length;
@@ -370,11 +753,13 @@ export function MonsterPixelSprite({
   size = 196,
   facing = 'left',
   pose = 'normal',
+  bossPhase = 1,
 }: {
   monsterKey: string;
   size?: number;
   facing?: 'left' | 'right';
   pose?: SpritePose;
+  bossPhase?: 1 | 2 | 3;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const [hitImgFailed, setHitImgFailed] = useState(false);
@@ -386,6 +771,17 @@ export function MonsterPixelSprite({
     setHitImgFailed(false);
     setAttackImgFailed(false);
   }, [monsterKey]);
+
+  if (monsterKey === 'babel_leviathan') {
+    return (
+      <BabelLeviathanHd2dSprite
+        size={size}
+        flipHorizontal={facing === 'right'}
+        pose={pose}
+        bossPhase={bossPhase}
+      />
+    );
+  }
 
   const useHitPose = pose === 'hit' && Boolean(sprite.hitSrc) && !hitImgFailed;
   const useAttackPose = pose === 'attack' && Boolean(sprite.attackSrc) && !attackImgFailed;
@@ -401,40 +797,53 @@ export function MonsterPixelSprite({
       : sprite.naturalFacing;
   const flipHorizontal = activeNaturalFacing !== facing;
 
-  if ((!useHitPose && !useAttackPose && imgFailed) || !activeSrc) {
-    return renderFallbackSvg(FALLBACK_BOSS_SPRITE, size, facing === 'right');
+  const phase1Node =
+    (!useHitPose && !useAttackPose && imgFailed) || !activeSrc ? (
+      renderFallbackSvg(FALLBACK_BOSS_SPRITE, size, facing === 'right')
+    ) : (
+      <img
+        src={activeSrc}
+        alt={
+          useHitPose
+            ? `${sprite.alt}（受擊姿態）`
+            : useAttackPose
+              ? `${sprite.alt}（出招姿態）`
+              : sprite.alt
+        }
+        width={size}
+        height={size}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        onError={() => {
+          if (useHitPose) {
+            setHitImgFailed(true);
+          } else if (useAttackPose) {
+            setAttackImgFailed(true);
+          } else {
+            setImgFailed(true);
+          }
+        }}
+        className="pixel-art select-none object-contain pointer-events-none"
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          transform: flipHorizontal ? 'scaleX(-1)' : undefined,
+          filter: `drop-shadow(0 14px 16px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px ${sprite.rimHex})`,
+        }}
+      />
+    );
+
+  if (bossPhase >= 2 && isAwakenedBossKey(monsterKey)) {
+    return (
+      <AwakenedBossHd2dSprite
+        bossKey={monsterKey}
+        size={size}
+        flipHorizontal={facing === 'right'}
+        pose={pose}
+        fallbackNode={phase1Node}
+      />
+    );
   }
 
-  return (
-    <img
-      src={activeSrc}
-      alt={
-        useHitPose
-          ? `${sprite.alt}（受擊姿態）`
-          : useAttackPose
-            ? `${sprite.alt}（出招姿態）`
-            : sprite.alt
-      }
-      width={size}
-      height={size}
-      draggable={false}
-      referrerPolicy="no-referrer"
-      onError={() => {
-        if (useHitPose) {
-          setHitImgFailed(true);
-        } else if (useAttackPose) {
-          setAttackImgFailed(true);
-        } else {
-          setImgFailed(true);
-        }
-      }}
-      className="pixel-art select-none object-contain pointer-events-none"
-      style={{
-        width: `${size}px`,
-        height: `${size}px`,
-        transform: flipHorizontal ? 'scaleX(-1)' : undefined,
-        filter: `drop-shadow(0 14px 16px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px ${sprite.rimHex})`,
-      }}
-    />
-  );
+  return phase1Node;
 }

@@ -294,8 +294,10 @@ export interface BossBlueprint {
   weaknessCount: number;
   preferredInitials: string[];
   phase2Initials: string[];
+  phase3Initials?: string[];
   phase1Intents: BossIntent[];
   phase2Intents: BossIntent[];
+  phase3Intents?: BossIntent[];
 }
 
 export interface StageDefinition {
@@ -303,7 +305,7 @@ export interface StageDefinition {
   chapter: string;
   name: string;
   subtitle: string;
-  difficulty: '普通' | '進階' | '史詩';
+  difficulty: '普通' | '進階' | '史詩' | '深淵';
   description: string;
   signatureMechanics: { name: string; phaseLabel: string; detail: string }[];
   boss: BossBlueprint;
@@ -329,7 +331,7 @@ export const STAGES: Record<StageId, StageDefinition> = {
       name: '苔蘚古樹王',
       title: '古林守衛首領',
       baseHp: 1500,
-      baseAtk: 32,
+      baseAtk: 48,
       atbRatePerSec: 9.0, // ~11.1s per attack in Phase 1
       baseShields: 4,
       weaknessCount: 4,
@@ -371,7 +373,7 @@ export const STAGES: Record<StageId, StageDefinition> = {
       name: '熾焰石像龍',
       title: '灰燼霸主',
       baseHp: 1850,
-      baseAtk: 32,
+      baseAtk: 52,
       atbRatePerSec: 9.6, // ~10.4s per attack in Phase 1
       baseShields: 5,
       weaknessCount: 4,
@@ -413,7 +415,7 @@ export const STAGES: Record<StageId, StageDefinition> = {
       name: '星界律法巨像',
       title: '聖殿終極首領',
       baseHp: 2080,
-      baseAtk: 36,
+      baseAtk: 56,
       atbRatePerSec: 10.4, // ~9.6s per attack in Phase 1
       baseShields: 6,
       weaknessCount: 4,
@@ -431,12 +433,67 @@ export const STAGES: Record<StageId, StageDefinition> = {
       ],
     },
   },
+  babel_abyss: {
+    id: 'babel_abyss',
+    chapter: '深淵終章',
+    name: '沉默巴別深淵',
+    subtitle: 'Abyss of Silent Babel',
+    difficulty: '深淵',
+    description:
+      '救齊三隻小羊後方可踏入的隱藏真結局試煉！直面三形態變身古神巨獸：封印聖塔態→裂界吞噬態→終末崩滅態；能量虹吸、護盾粉碎、黑炎點燃與生命虹吸接連壓境，三階段喚醒「牧者共鳴」令小羊冷卻減半逆轉戰局！',
+    signatureMechanics: [
+      {
+        name: '封印聖塔態・餘燼與星律',
+        phaseLabel: '一階段',
+        detail: '點燃「過熱熔岩注音」並輪替「星界律法」，鎖鏈抽打還會抽取旅人 1 點能量並施加破防！',
+      },
+      {
+        name: '裂界吞噬態・虹吸與碎盾',
+        phaseLabel: '二階段',
+        detail: '65% 裂殼變身！每 20 秒吞噬注音並蓄力寂滅吐息；漩渦虹吸能量加速、裂顎重咬粉碎護盾 (+35%)、黑炎點燃注音！',
+      },
+      {
+        name: '終末崩滅態・六翼狂暴與牧者共鳴',
+        phaseLabel: '三階段',
+        detail: '30% 展開六翼！終末崩滅賦予首領攻UP、失語審判剝奪 2 點能量、萬言洪流生命虹吸；同時喚醒小羊「牧者共鳴」冷卻減半！',
+      },
+    ],
+    boss: {
+      key: 'babel_leviathan',
+      name: '沉默巴別・吞言巨獸',
+      title: '深淵真終局首領',
+      baseHp: 2550,
+      baseAtk: 60,
+      atbRatePerSec: 10.6,
+      baseShields: 6,
+      weaknessCount: 4,
+      preferredInitials: ['ㄅ', 'ㄌ', 'ㄕ', 'ㄐ', 'ㄏ'],
+      phase2Initials: ['ㄓ', 'ㄒ', 'ㄇ', 'ㄉ', 'ㄘ'],
+      phase3Initials: ['ㄍ', 'ㄙ', 'ㄊ', 'ㄑ', 'ㄈ'],
+      phase1Intents: [
+        { name: '巴別碎石震擊（單體）', target: 'single', powerMultiplier: 1.12 },
+        { name: '沉默餘燼波動（全體）', target: 'all', powerMultiplier: 0.84 },
+        { name: '律法鎖鏈抽打（單體）', target: 'single', powerMultiplier: 1.2 },
+      ],
+      phase2Intents: [
+        { name: '吞言虛空漩渦（全體）', target: 'all', powerMultiplier: 1.0, phase2Only: true },
+        { name: '深淵裂顎重咬（單體）', target: 'single', powerMultiplier: 1.35, phase2Only: true },
+        { name: '崩塔黑炎吐息（全體）', target: 'all', powerMultiplier: 0.96, phase2Only: true },
+      ],
+      phase3Intents: [
+        { name: '終末巴別崩滅（全體）', target: 'all', powerMultiplier: 1.08, phase3Only: true },
+        { name: '失語深淵審判（單體）', target: 'single', powerMultiplier: 1.42, phase3Only: true },
+        { name: '萬言歸寂洪流（全體）', target: 'all', powerMultiplier: 1.04, phase3Only: true },
+      ],
+    },
+  },
 };
 
 export const STAGE_LIST: StageDefinition[] = [
   STAGES.ancient_forest,
   STAGES.ember_ruins,
   STAGES.astral_sanctum,
+  STAGES.babel_abyss,
 ];
 
 /** Returns the next adventure chapter in sequence, or null if already on the final chapter */
@@ -457,7 +514,7 @@ export const BOSS_PARTY_SCALING: Record<1 | 2 | 3 | 4, BossPartyScaling> = {
     partySize: 1,
     tierLabel: '單人試煉',
     hpMultiplier: 0.68,
-    atkMultiplier: 0.62,
+    atkMultiplier: 0.85,
     atbSpeedMultiplier: 0.74,
     phase2AtbMultiplier: 1.14,
     shieldBonus: -1,
@@ -470,7 +527,7 @@ export const BOSS_PARTY_SCALING: Record<1 | 2 | 3 | 4, BossPartyScaling> = {
     partySize: 2,
     tierLabel: '雙人協作',
     hpMultiplier: 1.58,
-    atkMultiplier: 0.92,
+    atkMultiplier: 1.0,
     atbSpeedMultiplier: 1.0,
     phase2AtbMultiplier: 1.24,
     shieldBonus: 2,
@@ -483,7 +540,7 @@ export const BOSS_PARTY_SCALING: Record<1 | 2 | 3 | 4, BossPartyScaling> = {
     partySize: 3,
     tierLabel: '三人遠征',
     hpMultiplier: 2.95,
-    atkMultiplier: 1.15,
+    atkMultiplier: 1.18,
     atbSpeedMultiplier: 1.16,
     phase2AtbMultiplier: 1.3,
     shieldBonus: 6,
@@ -496,7 +553,7 @@ export const BOSS_PARTY_SCALING: Record<1 | 2 | 3 | 4, BossPartyScaling> = {
     partySize: 4,
     tierLabel: '四人討伐團',
     hpMultiplier: 4.15,
-    atkMultiplier: 1.28,
+    atkMultiplier: 1.3,
     atbSpeedMultiplier: 1.28,
     phase2AtbMultiplier: 1.35,
     shieldBonus: 9,
@@ -519,6 +576,7 @@ export function getScaledBossPreview(stageId: StageId, partySize: number) {
   const atk = Math.round(bp.baseAtk * scaling.atkMultiplier);
   const phase1Shields = Math.max(3, bp.baseShields + scaling.shieldBonus);
   const phase2Shields = phase1Shields + scaling.phase2ShieldBonus;
+  const phase3Shields = phase2Shields + Math.max(1, scaling.phase2ShieldBonus);
   const phase1AttackIntervalSec = Number(
     (100 / (bp.atbRatePerSec * scaling.atbSpeedMultiplier)).toFixed(1),
   );
@@ -529,12 +587,48 @@ export function getScaledBossPreview(stageId: StageId, partySize: number) {
     atk,
     phase1Shields,
     phase2Shields,
+    phase3Shields,
     phase1AttackIntervalSec,
   };
 }
 
+export const STAGE_SIGNATURE_THEME_WEAKNESS: Record<StageId, Weakness> = {
+  ancient_forest: {
+    id: 'wk_theme_fire_light',
+    kind: 'theme',
+    value: 'fire_light',
+    label: '弱：懼火光（教育部字典「火部」共 175 字）',
+    shortLabel: '🔥懼火光',
+    hintExample: '詞中含任一「火部」字即可破盾（例：火、炎、烈、焰、燃、燒、熱、燈、照、爆、焦、煙、烤、煮、爐等共 175 字）',
+  },
+  ember_ruins: {
+    id: 'wk_theme_water_ice',
+    kind: 'theme',
+    value: 'water_ice',
+    label: '弱：懼水冰（教育部字典「水部」共 572 字）',
+    shortLabel: '💧懼水冰',
+    hintExample: '詞中含任一「水部」字即可破盾（例：水、海、河、江、湖、泉、清、流、活、波、浪、溫、滿、源、澤、潔、潮等共 572 字）',
+  },
+  astral_sanctum: {
+    id: 'wk_theme_heart_love',
+    kind: 'theme',
+    value: 'heart_love',
+    label: '弱：懼心愛（教育部字典「心部」共 348 字）',
+    shortLabel: '💛懼心愛',
+    hintExample: '詞中含任一「心部」字即可破盾（例：心、愛、恩、情、想、感、慈、念、忠、忍、思、志、快、悟、慧、慶、懷、戀等共 348 字）',
+  },
+  babel_abyss: {
+    id: 'wk_theme_voice_word',
+    kind: 'theme',
+    value: 'voice_word',
+    label: '弱：懼言聲（教育部字典「言部」共 242 字）',
+    shortLabel: '🎵懼言聲',
+    hintExample: '詞中含任一「言部」字即可破盾（例：言、語、說、話、詩、詞、讚、誠、護、讀、記、計、訓、許、評、談、論、諾、謝等共 242 字）',
+  },
+};
+
 /**
- * Generates purely Zhuyin & Vocabulary Weaknesses (NO job-attribute weaknesses!).
+ * Generates Boss-signature official MOE radical Weaknesses plus classic Vocabulary & Zhuyin Initial Weaknesses.
  * Guarantees all generated weaknesses are achievable under the active dictionary settings.
  */
 export function generateVocabularyWeaknesses(
@@ -542,55 +636,65 @@ export function generateVocabularyWeaknesses(
   dictSettings: DictionarySettings,
   preferredInitials: string[] = ['ㄓ', 'ㄕ', 'ㄐ', 'ㄌ', 'ㄍ', 'ㄅ', 'ㄉ', 'ㄏ'],
   excludeIds: string[] = [],
+  stageId?: StageId,
 ): Weakness[] {
   const excludeSet = new Set(excludeIds);
-  const candidates: Weakness[] = [];
+  const selected: Weakness[] = [];
+  const addedIds = new Set<string>();
+  const pushUnique = (w: Weakness) => {
+    if (selected.length >= count || addedIds.has(w.id)) return;
+    addedIds.add(w.id);
+    selected.push(w);
+  };
 
+  // Slot 1: Boss Signature Official Radical Weakness (火部 / 水部 / 心部 / 言部)
+  if (stageId && STAGE_SIGNATURE_THEME_WEAKNESS[stageId]) {
+    pushUnique(STAGE_SIGNATURE_THEME_WEAKNESS[stageId]);
+  }
+
+  // Slot 2: Lexicon Category or Word Length Weakness (respecting enabled DictionarySettings)
+  const catCandidates: Weakness[] = [];
   if (dictSettings.idiom) {
-    candidates.push({
+    catCandidates.push({
       id: 'wk_cat_idiom',
       kind: 'category',
       value: 'idiom',
       label: '弱：四字成語',
       shortLabel: '成語',
+      hintExample: '輸入任一四字成語即可觸發破盾並額外集能！',
     });
   }
   if (dictSettings.bible) {
-    candidates.push({
+    catCandidates.push({
       id: 'wk_cat_bible',
       kind: 'category',
       value: 'bible',
       label: '弱：聖經詞語',
       shortLabel: '聖經',
+      hintExample: '輸入聖經人物、地名或經文詞彙即可觸發破盾！',
     });
   }
   if (dictSettings.idiom || dictSettings.bible || dictSettings.general) {
-    candidates.push({
+    catCandidates.push({
       id: 'wk_len_3',
       kind: 'length',
       value: '3',
       label: '弱：3字以上長詞',
       shortLabel: '3字+',
+      hintExample: '輸入 3 個字以上的詞語或成語即可觸發破盾！',
     });
   }
+  const shuffledCats = [...catCandidates].sort(() => Math.random() - 0.5);
+  const freshCats = shuffledCats.filter((c) => !excludeSet.has(c.id));
+  const catOrder = [...freshCats, ...shuffledCats.filter((c) => excludeSet.has(c.id))];
+  if (catOrder.length > 0 && selected.length < count) {
+    pushUnique(catOrder[0]);
+  }
 
+  // Slot 3+: Classic Zhuyin Initial Weaknesses (avoiding previous phase initials first)
   const allInitials = Array.from(
     new Set([...preferredInitials, 'ㄅ', 'ㄉ', 'ㄍ', 'ㄏ', 'ㄐ', 'ㄌ', 'ㄇ', 'ㄕ', 'ㄓ', 'ㄒ', 'ㄙ', 'ㄊ']),
   );
-
-  const selected: Weakness[] = [];
-  const shuffledCats = [...candidates].sort(() => Math.random() - 0.5);
-  // Prefer fresh category weaknesses on Phase 2 if available, otherwise fall back
-  const freshCats = shuffledCats.filter((c) => !excludeSet.has(c.id));
-  const catOrder = [...freshCats, ...shuffledCats.filter((c) => excludeSet.has(c.id))];
-
-  for (const cw of catOrder) {
-    if (selected.length < Math.min(2, count - 1)) {
-      selected.push(cw);
-    }
-  }
-
-  // Fill remaining slots with specific Zhuyin initial weaknesses (avoiding previous phase initials first)
   const freshInits = allInitials.filter((init) => !excludeSet.has(`wk_init_${init}`));
   const fallbackInits = allInitials.filter((init) => excludeSet.has(`wk_init_${init}`));
   const orderedInitials = [
@@ -600,12 +704,13 @@ export function generateVocabularyWeaknesses(
 
   for (const init of orderedInitials) {
     if (selected.length >= count) break;
-    selected.push({
+    pushUnique({
       id: `wk_init_${init}`,
       kind: 'initial',
       value: init,
       label: `弱：含「${init}」音`,
       shortLabel: `${init}音`,
+      hintExample: `詞中任一字包含聲母「${init}」即可破盾（注音池會亮金點標記）`,
     });
   }
 

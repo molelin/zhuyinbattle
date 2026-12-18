@@ -34,10 +34,10 @@ import {
   createInitialBattleState,
   getEffectivePoolForVerification,
   isRevivingTeammate,
-  patLambPet,
   pickBotSkillToCast,
   pickBotWordToSubmit,
   redrawPersonalPool,
+  sendBattlePing,
   setReviveTarget,
   submitHeroWord,
   syncBotReviveChannels,
@@ -45,6 +45,7 @@ import {
 } from '../shared/battleEngine.ts';
 import { getNextStage } from '../shared/jobs.ts';
 import type {
+  BattlePingKind,
   BattleState,
   DictionarySettings,
   GameRoom,
@@ -93,7 +94,7 @@ type ActionType =
   | 'redraw_pool'
   | 'toggle_pause'
   | 'set_revive'
-  | 'pat_lamb';
+  | 'send_ping';
 
 interface FirestoreRoomActionDoc {
   id: string;
@@ -107,6 +108,7 @@ interface FirestoreRoomActionDoc {
     verifiedWord?: WordEntry;
     targetId?: string;
     skillId?: string;
+    pingKind?: BattlePingKind;
   };
   createdAt?: unknown;
 }
@@ -171,6 +173,7 @@ export interface MultiplayerApi {
   setBotJob: (slotId: string, jobId: JobId) => void;
   removeBot: (slotId: string) => void;
   startRoomBattle: () => void;
+  rematchBattle: () => void;
   startNextStage: () => void;
   returnToLobby: () => void;
   togglePause: () => void;
@@ -178,7 +181,7 @@ export interface MultiplayerApi {
   submitWord: (word: string, targetId?: string) => void;
   castSkill: (params: { skillId: string; targetId?: string }) => void;
   setReviveTarget: (targetId: string | null) => void;
-  patLamb: (petId: string) => void;
+  sendPing: (kind: BattlePingKind, targetId?: string) => void;
 }
 
 /** Recursively strip undefined properties so Firestore never throws Unsupported field value: undefined */
@@ -696,8 +699,12 @@ export function useMultiplayer(
         return { battle: nextBattle };
       }
 
-      if (actionType === 'pat_lamb' && payload.targetId) {
-        const nextBattle = patLambPet(curBattle, actorSlot.id, payload.targetId);
+      if (actionType === 'send_ping' && payload.pingKind) {
+        const nextBattle = sendBattlePing(curBattle, {
+          actorId: actorSlot.id,
+          kind: payload.pingKind,
+          targetId: payload.targetId,
+        });
         if (nextBattle === curBattle) return null;
         return { battle: nextBattle };
       }
@@ -1444,6 +1451,12 @@ export function useMultiplayer(
 
   const startRoomBattle = useCallback(() => launchBattleForStage(), [launchBattleForStage]);
 
+  const rematchBattle = useCallback(() => {
+    const cur = roomDocRef.current;
+    if (!cur || !uid || cur.hostUid !== uid) return;
+    launchBattleForStage(cur.stageId);
+  }, [uid, launchBattleForStage]);
+
   const startNextStage = useCallback(() => {
     const cur = roomDocRef.current;
     if (!cur || !uid || cur.hostUid !== uid) return;
@@ -1494,8 +1507,12 @@ export function useMultiplayer(
     [dispatchMemberAction],
   );
 
-  const patLamb = useCallback(
-    (petId: string) => dispatchMemberAction('pat_lamb', { targetId: petId }),
+  const sendPing = useCallback(
+    (kind: BattlePingKind, targetId?: string) =>
+      dispatchMemberAction('send_ping', {
+        pingKind: kind,
+        ...(targetId ? { targetId } : {}),
+      }),
     [dispatchMemberAction],
   );
 
@@ -1645,6 +1662,7 @@ export function useMultiplayer(
       setBotJob: peerMp.setBotJob,
       removeBot: peerMp.removeBot,
       startRoomBattle: peerMp.startRoomBattle,
+      rematchBattle: peerMp.rematchBattle,
       startNextStage: peerMp.startNextStage,
       returnToLobby: peerMp.returnToLobby,
       togglePause: peerMp.togglePause,
@@ -1652,7 +1670,7 @@ export function useMultiplayer(
       submitWord: peerMp.submitWord,
       castSkill: peerMp.castSkill,
       setReviveTarget: peerMp.setReviveTarget,
-      patLamb: peerMp.patLamb,
+      sendPing: peerMp.sendPing,
     };
   }
 
@@ -1691,6 +1709,7 @@ export function useMultiplayer(
     setBotJob,
     removeBot,
     startRoomBattle,
+    rematchBattle,
     startNextStage,
     returnToLobby,
     togglePause,
@@ -1698,6 +1717,6 @@ export function useMultiplayer(
     submitWord,
     castSkill,
     setReviveTarget: setReviveChannel,
-    patLamb,
+    sendPing,
   };
 }

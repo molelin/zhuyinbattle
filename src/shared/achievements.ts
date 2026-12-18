@@ -19,7 +19,8 @@ export type TravelerTitleId =
   | 'astral_sovereign'
   | 'expedition_legend'
   | 'speed_crusader'
-  | 'expedition_star';
+  | 'expedition_star'
+  | 'abyss_breaker';
 
 export type PoolSkinId =
   | 'classic_filigree'
@@ -27,7 +28,8 @@ export type PoolSkinId =
   | 'sacred_parchment'
   | 'ember_forge'
   | 'astral_observatory'
-  | 'imperial_jade';
+  | 'imperial_jade'
+  | 'babel_abyss';
 
 export interface TravelerTitleDef {
   id: TravelerTitleId;
@@ -266,6 +268,15 @@ export const TRAVELER_TITLES: Record<TravelerTitleId, TravelerTitleDef> = {
     description: '在多人連線討伐或即時競技中奪得勝利的耀眼名將。',
     unlockHint: '達成成就「並肩奪魁」',
   },
+  abyss_breaker: {
+    id: 'abyss_breaker',
+    name: '深淵破曉者',
+    rarity: 'legendary',
+    colorHex: '#e879f9',
+    glowHex: 'rgba(232, 121, 249, 0.65)',
+    description: '攜手三隻小羊擊潰沉默巴別深淵巨獸、迎回真言曙光的傳奇牧者。',
+    unlockHint: '達成成就「沉默巴別破曉者」',
+  },
 };
 
 export const TRAVELER_TITLE_LIST: TravelerTitleDef[] = Object.values(TRAVELER_TITLES);
@@ -391,6 +402,27 @@ export const ZHUYIN_POOL_SKINS: Record<PoolSkinId, PoolSkinTheme> = {
     submitBtnClass: 'bg-gradient-to-r from-[#2dd4bf] via-[#a7f3d0] to-[#facc15] text-[#071819] hover:brightness-110',
     trailDeckBgClass: 'bg-[#061315]/95',
     swatchGradient: 'linear-gradient(135deg, #114245 0%, #08181a 50%, #a16207 100%)',
+  },
+  babel_abyss: {
+    id: 'babel_abyss',
+    name: '深淵虛空金紋',
+    subtitle: '沉默巴別曜石星裂與牧者聖金光輝',
+    rarity: 'legendary',
+    accentHex: '#e879f9',
+    secondaryHex: '#facc15',
+    unlockHint: '討伐隱藏深淵終章「沉默巴別・吞言巨獸」解鎖',
+    panelClass: 'pool-skin-abyss',
+    headerBorderClass: 'border-[#e879f9]/45',
+    headerTitleClass: 'text-[#f5d0fe]',
+    rowLabelClass: 'text-[#e879f9]/90',
+    initialTileClass: 'bg-[#1b102c] border-[#6b21a8] text-[#faf5ff]',
+    medialTileClass: 'bg-[#151535] border-[#4f46e5] text-[#e0e7ff]',
+    finalTileClass: 'bg-[#2a1912] border-[#a16207] text-[#fef08a]',
+    inputClass: 'bg-[#0d0818] border-[#7e22ce] focus:border-[#facc15]',
+    submitBtnClass:
+      'bg-gradient-to-r from-[#c026d3] via-[#a855f7] to-[#facc15] text-[#14071f] hover:brightness-110',
+    trailDeckBgClass: 'bg-[#0a0614]/95',
+    swatchGradient: 'linear-gradient(135deg, #3b0764 0%, #0f071f 52%, #ca8a04 100%)',
   },
 };
 
@@ -532,7 +564,22 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     unit: '章',
     rewardTitleId: 'expedition_legend',
     rewardSkinId: 'imperial_jade',
-    getProgress: (s) => s.clearedStages.length,
+    getProgress: (s) =>
+      (['ancient_forest', 'ember_ruins', 'astral_sanctum'] as StageId[]).filter((id) =>
+        s.clearedStages.includes(id),
+      ).length,
+  },
+  {
+    id: 'clear_abyss',
+    title: '沉默巴別破曉者',
+    description: '救齊三隻小羊並擊潰隱藏深淵終章「沉默巴別・吞言巨獸」，見證真結局。',
+    category: 'combat',
+    rarity: 'legendary',
+    target: 1,
+    unit: '章',
+    rewardTitleId: 'abyss_breaker',
+    rewardSkinId: 'babel_abyss',
+    getProgress: (s) => (s.clearedStages.includes('babel_abyss') ? 1 : 0),
   },
   {
     id: 'speed_crusader',

@@ -25,9 +25,9 @@ import {
   castHeroSkill,
   createInitialBattleState,
   getEffectivePoolForVerification,
-  patLambPet,
   redrawPersonalPool,
   setReviveTarget,
+  skipBattleIntro,
   submitHeroWord,
   toggleBattlePause,
 } from './shared/battleEngine.ts';
@@ -150,15 +150,25 @@ export default function App() {
       activeBattle.mode === 'pvp' ? (me ? c.team !== me.team : c.team === 'blue') : c.isMonster,
     );
     const hasBrokenOpponent = opponents.some((c) => c.alive && c.isBroken);
+    const bossUnit = activeBattle.mode !== 'pvp' ? opponents[0] : null;
+    const isBossClimax = Boolean(
+      bossUnit &&
+        bossUnit.alive &&
+        (activeBattle.bossPhase === 3 ||
+          bossUnit.hp / Math.max(1, bossUnit.maxHp) <= 0.25 ||
+          (activeBattle.bossMechanic?.breathChargeMs ?? 0) > 0),
+    );
     const isPhase2Escalation =
-      (activeBattle.mode !== 'pvp' && activeBattle.bossPhase === 2) ||
+      (activeBattle.mode !== 'pvp' && activeBattle.bossPhase >= 2) ||
       (activeBattle.mode === 'pvp' && activeBattle.timeRemainingMs <= 60_000);
 
     const intensity: BgmIntensity = hasBrokenOpponent
       ? 'break'
-      : isPhase2Escalation
-        ? 'phase2'
-        : 'normal';
+      : isBossClimax
+        ? 'climax'
+        : isPhase2Escalation
+          ? 'phase2'
+          : 'normal';
 
     return {
       track,
@@ -392,14 +402,14 @@ export default function App() {
               prev ? toggleBattlePause(prev, nickname.trim() || '旅人') : prev,
             );
           }}
+          onSkipIntro={() => {
+            setSoloBattle((prev) => (prev ? skipBattleIntro(prev) : prev));
+          }}
           onRedrawPool={() => {
             setSoloBattle((prev) => (prev ? redrawPersonalPool(prev, 'solo_hero') : prev));
           }}
           onSetReviveTarget={(targetId) => {
             setSoloBattle((prev) => (prev ? setReviveTarget(prev, 'solo_hero', targetId) : prev));
-          }}
-          onPatLamb={(petId) => {
-            setSoloBattle((prev) => (prev ? patLambPet(prev, 'solo_hero', petId) : prev));
           }}
           onRestartOrLobby={() => {
             if (lastSoloConfig) startSoloBattle(lastSoloConfig);
@@ -463,7 +473,8 @@ export default function App() {
           onTogglePause={mp.togglePause}
           onRedrawPool={mp.redrawPool}
           onSetReviveTarget={mp.setReviveTarget}
-          onPatLamb={mp.patLamb}
+          onSendPing={mp.sendPing}
+          onRematch={mp.rematchBattle}
           onRestartOrLobby={mp.returnToLobby}
           onNextStage={mp.room.mode === 'coop' ? mp.startNextStage : undefined}
           onExit={() => {

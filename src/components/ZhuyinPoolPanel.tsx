@@ -19,6 +19,8 @@ import {
   ZHUYIN_FINALS,
   ZHUYIN_INITIALS,
   ZHUYIN_MEDIALS,
+  getHitWeaknesses,
+  getWeaknessHighlightSymbols,
 } from '../shared/dictionary.ts';
 import { getPoolSkinTheme, type PoolSkinId } from '../shared/achievements.ts';
 import { getActiveSilencedSymbol } from '../shared/battleEngine.ts';
@@ -46,11 +48,13 @@ import type {
   ZhuyinTile,
 } from '../shared/types.ts';
 import { sound } from '../utils/sound.ts';
+import { triggerHaptic } from '../utils/stageCamera.ts';
 import {
   lookupZhuyinCandidatesWithFallback,
   verifyWordWithFallback,
   type ZhuyinWordCandidate,
 } from '../utils/wordApiClient.ts';
+import { LavaPoolCanvasVfx, type LavaBurstRequest } from './LavaPoolCanvasVfx.tsx';
 
 interface ZhuyinPoolPanelProps {
   pool: ZhuyinTile[];
@@ -68,6 +72,8 @@ interface ZhuyinPoolPanelProps {
   submittingWord: boolean;
   onSubmitWord: (word: string) => void;
   poolSkinId?: PoolSkinId;
+  stageId?: StageId;
+  astralPullWarningActive?: boolean;
 }
 
 const TOTAL_ZHUYIN_COUNT =
@@ -89,6 +95,8 @@ export function ZhuyinPoolPanel({
   submittingWord,
   onSubmitWord,
   poolSkinId = 'classic_filigree',
+  stageId,
+  astralPullWarningActive = false,
 }: ZhuyinPoolPanelProps) {
   const skin = useMemo(() => getPoolSkinTheme(poolSkinId), [poolSkinId]);
 
@@ -115,17 +123,44 @@ export function ZhuyinPoolPanel({
     timestamp: number;
   } | null>(null);
   const [errorShakeKey, setErrorShakeKey] = useState(0);
+  const [lastTappedTile, setLastTappedTile] = useState<{ symbol: string; key: number } | null>(null);
+  const [submitSuccessBurst, setSubmitSuccessBurst] = useState<{
+    id: string;
+    colorHex: string;
+  } | null>(null);
+  const [lavaBurstQueue, setLavaBurstQueue] = useState<LavaBurstRequest[]>([]);
+  const [lavaBlastFlash, setLavaBlastFlash] = useState<{ key: number; symbols: string[] } | null>(
+    null,
+  );
+  const [lavaTileCallouts, setLavaTileCallouts] = useState<
+    Array<{ id: string; symbol: string; label: string; kind: 'explode' | 'consume' }>
+  >([]);
+  const [astralTearFlash, setAstralTearFlash] = useState<{ key: number; symbol: string } | null>(
+    null,
+  );
 
+  const poolPanelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestSeqRef = useRef(0);
   const candSeqRef = useRef(0);
   const syncRafRef = useRef<number | null>(null);
   const syncTimeoutRef = useRef<number | null>(null);
+  const successBurstTimerRef = useRef<number | null>(null);
+  const tapSparkTimerRef = useRef<number | null>(null);
+  const lavaBlastTimerRef = useRef<number | null>(null);
+  const astralTearTimerRef = useRef<number | null>(null);
+  const prevHeatedSymbolsRef = useRef<Map<string, number>>(new Map());
+  const lastLavaExplodedTsRef = useRef<number>(0);
+  const lastAstralTearTsRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
       if (syncRafRef.current !== null) cancelAnimationFrame(syncRafRef.current);
       if (syncTimeoutRef.current !== null) window.clearTimeout(syncTimeoutRef.current);
+      if (successBurstTimerRef.current !== null) window.clearTimeout(successBurstTimerRef.current);
+      if (tapSparkTimerRef.current !== null) window.clearTimeout(tapSparkTimerRef.current);
+      if (lavaBlastTimerRef.current !== null) window.clearTimeout(lavaBlastTimerRef.current);
+      if (astralTearTimerRef.current !== null) window.clearTimeout(astralTearTimerRef.current);
     };
   }, []);
 
@@ -146,11 +181,124 @@ export function ZhuyinPoolPanel({
     return map;
   }, [myHeatedTiles]);
 
+  const hasCriticalLavaTile = useMemo(
+    () => myHeatedTiles.some((h) => h.remainingMs <= 4_200),
+    [myHeatedTiles],
+  );
+
+  // Detect Overheated Lava Tile Ignitions, Forged Consumes, and Volcanic Explosions
+  useEffect(() => {
+    const explodedEv = bossMechanic?.lastLavaExplodedEvent;
+    const explodedSymbolsForMe =
+      explodedEv &&
+      myCombatantId &&
+      explodedEv.timestamp > lastLavaExplodedTsRef.current &&
+      Date.now() - explodedEv.timestamp < 3_500
+        ? (explodedEv.symbolsByCombatantId[myCombatantId] ?? [])
+        : [];
+
+    const newBursts: LavaBurstRequest[] = [];
+    const newCallouts: Array<{
+      id: string;
+      symbol: string;
+      label: string;
+      kind: 'explode' | 'consume';
+    }> = [];
+    const explodedSet = new Set<string>();
+
+    if (explodedEv && explodedSymbolsForMe.length > 0) {
+      lastLavaExplodedTsRef.current = explodedEv.timestamp;
+      for (const sym of explodedSymbolsForMe) {
+        explodedSet.add(sym);
+        const burstId = `lava_exp_${explodedEv.timestamp}_${sym}`;
+        newBursts.push({ id: burstId, symbol: sym, kind: 'explode' });
+        newCallouts.push({ id: burstId, symbol: sym, label: '爆裂!', kind: 'explode' });
+      }
+      sound.playLavaExplosion();
+      triggerHaptic([35, 22, 55]);
+      setLavaBlastFlash({ key: explodedEv.timestamp, symbols: explodedSymbolsForMe });
+      if (lavaBlastTimerRef.current !== null) window.clearTimeout(lavaBlastTimerRef.current);
+      lavaBlastTimerRef.current = window.setTimeout(() => {
+        lavaBlastTimerRef.current = null;
+        setLavaBlastFlash(null);
+      }, 600);
+    }
+
+    const prevMap = prevHeatedSymbolsRef.current;
+    const currMap = new Map<string, number>();
+    let ignitedAny = false;
+    let consumedAny = false;
+
+    for (const h of myHeatedTiles) {
+      currMap.set(h.symbol, h.remainingMs);
+      if (!prevMap.has(h.symbol)) {
+        ignitedAny = true;
+        newBursts.push({
+          id: `lava_ign_${Date.now()}_${h.symbol}_${Math.random().toString(36).slice(2, 6)}`,
+          symbol: h.symbol,
+          kind: 'ignite',
+        });
+      }
+    }
+
+    for (const [prevSym, prevRemMs] of prevMap.entries()) {
+      if (!currMap.has(prevSym) && !explodedSet.has(prevSym)) {
+        // If tile vanished with > 1.2s remaining (not expired), player forged/consumed it!
+        if (prevRemMs > 1_200) {
+          consumedAny = true;
+          const id = `lava_con_${Date.now()}_${prevSym}_${Math.random().toString(36).slice(2, 6)}`;
+          newBursts.push({ id, symbol: prevSym, kind: 'consume' });
+          newCallouts.push({ id, symbol: prevSym, label: '熔岩+30%', kind: 'consume' });
+        }
+      }
+    }
+
+    prevHeatedSymbolsRef.current = currMap;
+
+    if (ignitedAny && explodedSet.size === 0) {
+      sound.playLavaIgnite();
+      triggerHaptic([12, 16, 12]);
+    } else if (consumedAny && explodedSet.size === 0) {
+      sound.playLavaConsume();
+      triggerHaptic([14, 16, 22]);
+    }
+
+    if (newBursts.length > 0) {
+      setLavaBurstQueue((prev) => [...prev.slice(-16), ...newBursts]);
+    }
+    if (newCallouts.length > 0) {
+      setLavaTileCallouts((prev) => [...prev.slice(-8), ...newCallouts]);
+      const addedIds = new Set(newCallouts.map((c) => c.id));
+      window.setTimeout(() => {
+        setLavaTileCallouts((prev) => prev.filter((c) => !addedIds.has(c.id)));
+      }, 920);
+    }
+  }, [myHeatedTiles, bossMechanic?.lastLavaExplodedEvent, myCombatantId]);
+
   const recentAbsorbedSymbol = useMemo(() => {
     const ev = bossMechanic?.lastAbsorbedEvent;
     if (!ev || !myCombatantId) return null;
     if (Date.now() - ev.timestamp > 5_200) return null;
     return ev.symbolsByCombatantId[myCombatantId] ?? null;
+  }, [bossMechanic?.lastAbsorbedEvent, myCombatantId]);
+
+  const isAstralPullWarning = Boolean(!paused && astralPullWarningActive);
+
+  // Trigger upward void-tear recoil flash on the Zhuyin pool when a tile gets sucked out
+  useEffect(() => {
+    const ev = bossMechanic?.lastAbsorbedEvent;
+    if (!ev || !myCombatantId) return;
+    if (ev.timestamp <= lastAstralTearTsRef.current) return;
+    if (Date.now() - ev.timestamp > 4_000) return;
+    const sym = ev.symbolsByCombatantId[myCombatantId];
+    if (!sym) return;
+    lastAstralTearTsRef.current = ev.timestamp;
+    setAstralTearFlash({ key: ev.timestamp, symbol: sym });
+    if (astralTearTimerRef.current !== null) window.clearTimeout(astralTearTimerRef.current);
+    astralTearTimerRef.current = window.setTimeout(() => {
+      astralTearTimerRef.current = null;
+      setAstralTearFlash(null);
+    }, 660);
   }, [bossMechanic?.lastAbsorbedEvent, myCombatantId]);
 
   const poolSymbols = useMemo(
@@ -168,12 +316,9 @@ export function ZhuyinPoolPanel({
     [pool],
   );
 
-  // Weakness Zhuyin initial symbols on the current target (for subtle visual indicator on tiles & candidates)
+  // Weakness Zhuyin symbols on the current target (initials, finals, retroflex) for tile & candidate glow
   const bossWeaknessSymbols = useMemo(
-    () =>
-      targetWeaknesses
-        .filter((w) => w.kind === 'initial' && Boolean(w.value))
-        .map((w) => w.value),
+    () => getWeaknessHighlightSymbols(targetWeaknesses),
     [targetWeaknesses],
   );
   const bossWeaknessSet = useMemo(() => new Set(bossWeaknessSymbols), [bossWeaknessSymbols]);
@@ -367,12 +512,37 @@ export function ZhuyinPoolPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputMode, committedChineseText, poolKey, usedKey, wildcardCount, disabled, paused]);
 
-  // Trigger subtle visual shake whenever a fresh failed wordFeedback arrives from server/solo verifier
+  // Trigger subtle visual shake on failed word OR luminous beam-launch flash on successful word submit
   const lastErrFeedbackIdRef = useRef<string | null>(null);
+  const lastOkFeedbackIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (wordFeedback && !wordFeedback.ok && wordFeedback.id !== lastErrFeedbackIdRef.current) {
+    if (!wordFeedback) return;
+    if (!wordFeedback.ok && wordFeedback.id !== lastErrFeedbackIdRef.current) {
       lastErrFeedbackIdRef.current = wordFeedback.id;
       setErrorShakeKey((k) => k + 1);
+      triggerHaptic([14, 24, 14]);
+    } else if (wordFeedback.ok && wordFeedback.id !== lastOkFeedbackIdRef.current) {
+      lastOkFeedbackIdRef.current = wordFeedback.id;
+      const isBible =
+        wordFeedback.category === 'bible' ||
+        Boolean(wordFeedback.isBibleAndIdiom) ||
+        Boolean(wordFeedback.bibleRef);
+      const colorHex =
+        isBible || wordFeedback.triggeredBreak || wordFeedback.isCrit
+          ? '#fde047'
+          : wordFeedback.hitWeakness
+            ? '#fb923c'
+            : wordFeedback.category === 'idiom'
+              ? '#38bdf8'
+              : '#34d399';
+      setSubmitSuccessBurst({ id: wordFeedback.id, colorHex });
+      if (successBurstTimerRef.current !== null) {
+        window.clearTimeout(successBurstTimerRef.current);
+      }
+      successBurstTimerRef.current = window.setTimeout(() => {
+        successBurstTimerRef.current = null;
+        setSubmitSuccessBurst(null);
+      }, 420);
     }
   }, [wordFeedback]);
 
@@ -404,9 +574,9 @@ export function ZhuyinPoolPanel({
   }, [activeVerification]);
 
   const verificationHitsWeakness = useMemo(() => {
-    if (!activeVerification || !activeVerification.valid || bossWeaknessSet.size === 0) return false;
-    return activeVerification.usedSymbols.some((s) => bossWeaknessSet.has(s));
-  }, [activeVerification, bossWeaknessSet]);
+    if (!activeVerification || !activeVerification.valid || targetWeaknesses.length === 0) return false;
+    return getHitWeaknesses(activeVerification, targetWeaknesses).length > 0;
+  }, [activeVerification, targetWeaknesses]);
 
   const isRecentlyUnlocked = (sym: string) => {
     if (!lastUnlocked || lastUnlocked.symbol !== sym) return false;
@@ -436,9 +606,19 @@ export function ZhuyinPoolPanel({
     if (inputMode !== 'pool') return;
     if (!lighting.litSymbols.has(symbol)) {
       sound.playError();
+      triggerHaptic([10, 18, 10]);
       return;
     }
-    sound.playCursor();
+    const draftStep =
+      [draft.initial, draft.medial, draft.final].filter(Boolean).length + pendingSyllables.length;
+    sound.playTileSelect(draftStep);
+    triggerHaptic(8);
+    setLastTappedTile({ symbol, key: Date.now() });
+    if (tapSparkTimerRef.current !== null) window.clearTimeout(tapSparkTimerRef.current);
+    tapSparkTimerRef.current = window.setTimeout(() => {
+      tapSparkTimerRef.current = null;
+      setLastTappedTile(null);
+    }, 240);
     setDraft((prev) => applyZhuyinTileToDraft(prev, symbol));
   };
 
@@ -446,12 +626,14 @@ export function ZhuyinPoolPanel({
     if (disabled || paused || submittingWord) return;
     if (!lighting.litTones.has(tone)) {
       sound.playError();
+      triggerHaptic([10, 18, 10]);
       return;
     }
     const base = draftToBase(draft);
     if (!base) return;
     const toned = `${base}${tone}`;
-    sound.playCursor();
+    sound.playToneLock(pendingSyllables.length);
+    triggerHaptic(12);
     setPendingSyllables((prev) => [...prev.slice(-4), toned]);
     setDraft(EMPTY_SYLLABLE_DRAFT);
   };
@@ -459,6 +641,7 @@ export function ZhuyinPoolPanel({
   const handlePickSingleChar = (ch: string) => {
     if (disabled || paused || submittingWord) return;
     sound.playConfirm();
+    triggerHaptic(14);
     setCommittedChars((prev) => `${prev}${ch}`);
     setPendingSyllables((prev) => prev.slice(1));
   };
@@ -467,9 +650,11 @@ export function ZhuyinPoolPanel({
     if (disabled || paused || submittingWord) return;
     if (cand.used) {
       sound.playError();
+      triggerHaptic([10, 18, 10]);
       return;
     }
     sound.playConfirm();
+    triggerHaptic(16);
     submitComposedWord(`${committedChars}${cand.word}`);
   };
 
@@ -477,13 +662,16 @@ export function ZhuyinPoolPanel({
     if (disabled || paused || submittingWord) return;
     if (draft.initial || draft.medial || draft.final) {
       setDraft((prev) => backspaceDraft(prev));
-      sound.playCursor();
+      sound.playTileUndo();
+      triggerHaptic(6);
     } else if (pendingSyllables.length > 0) {
       setPendingSyllables((prev) => prev.slice(0, -1));
-      sound.playCursor();
+      sound.playTileUndo();
+      triggerHaptic(6);
     } else if (committedChars.length > 0) {
       setCommittedChars((prev) => Array.from(prev).slice(0, -1).join(''));
-      sound.playCursor();
+      sound.playTileUndo();
+      triggerHaptic(6);
     }
   }, [disabled, paused, submittingWord, draft, pendingSyllables.length, committedChars.length]);
 
@@ -592,6 +780,78 @@ export function ZhuyinPoolPanel({
     }, 10);
   };
 
+  // Render molten magma veins, turbulent SVG leaping flame crown & burning fuse bar on heated tiles
+  const renderLavaTileFx = (heatedEntry: HeatedTileEntry, isCritical: boolean) => {
+    const maxMs = Math.max(1000, heatedEntry.maxMs || 10000);
+    const pct = Math.max(0, Math.min(100, (heatedEntry.remainingMs / maxMs) * 100));
+    return (
+      <>
+        {/* Corner-framed Molten Magma Veins leaving the central glyph unobstructed */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 36 32"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full rounded overflow-hidden animate-lava-crack-pulse opacity-65"
+        >
+          <path
+            d="M2 28 L8 22 L4 15 M29 28 L25 22 L33 17 M3 4 L9 9 M33 5 L27 10"
+            fill="none"
+            stroke={isCritical ? '#fde047' : '#fb923c'}
+            strokeWidth={isCritical ? '1.35' : '1.1'}
+            strokeLinecap="round"
+            strokeOpacity="0.8"
+          />
+          <path
+            d="M2 28 L8 22 M33 5 L27 10"
+            fill="none"
+            stroke="#fffbeb"
+            strokeWidth="0.55"
+            strokeLinecap="round"
+            strokeOpacity={isCritical ? '0.85' : '0.45'}
+          />
+        </svg>
+
+        {/* Sleek Leaping SVG Flame Crown perched strictly above the top border */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 40 24"
+          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 w-[112%] opacity-85 ${
+            isCritical
+              ? '-top-3 h-3.5 animate-lava-flame-crown-critical'
+              : '-top-2.5 h-3 animate-lava-flame-crown'
+          }`}
+          style={{ filter: 'url(#lava-flame-turbulence)' }}
+        >
+          {/* Outer blazing flame tongues */}
+          <path
+            d="M5 24 C4 17 8 12 10 6 C12 11 15 12 17 3 C20 9 22 10 25 2 C27 10 29 11 31 7 C34 13 36 18 35 24 Z"
+            fill="url(#lavaCrownOuter)"
+          />
+          {/* Inner incandescent core tongues */}
+          <path
+            d="M11 24 C11 19 14 15 16 10 C18 14 19 14 21 8 C23 14 25 15 27 11 C29 16 29 20 29 24 Z"
+            fill="url(#lavaCrownCore)"
+          />
+        </svg>
+
+        {/* Burning Countdown Fuse Bar along bottom edge */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0.5 bottom-0.5 h-[3px] rounded-full bg-black/55 overflow-hidden"
+        >
+          <span
+            className={`block h-full rounded-full transition-[width] duration-100 ${
+              isCritical
+                ? 'bg-gradient-to-r from-[#ef4444] via-[#facc15] to-[#ffffff]'
+                : 'bg-gradient-to-r from-[#dc2626] via-[#f97316] to-[#fde047]'
+            }`}
+            style={{ width: `${pct}%` }}
+          />
+        </span>
+      </>
+    );
+  };
+
   // Render an interactive (or highlighted) Zhuyin tile button
   const renderTile = (tile: ZhuyinTile, accentClass: string) => {
     const isNew = isRecentlyUnlocked(tile.symbol);
@@ -599,12 +859,15 @@ export function ZhuyinPoolPanel({
     const isSilenced = Boolean(silencedSymbol && tile.symbol === silencedSymbol);
     const heatedEntry = heatedTileMap.get(tile.symbol);
     const heatedSec = heatedEntry ? Math.ceil(heatedEntry.remainingMs / 1000) : 0;
+    const isHeatedCritical = Boolean(heatedEntry && heatedEntry.remainingMs <= 4_200);
+    const tileCallout = lavaTileCallouts.find((c) => c.symbol === tile.symbol);
 
     if (inputMode === 'keyboard') {
       const isMatched = !isSilenced && keyboardHighlightedSymbols.has(tile.symbol);
       return (
         <span
           key={tile.id}
+          data-zhuyin-symbol={tile.symbol}
           title={
             isSilenced
               ? `【失語靜默】暫時封鎖「${tile.symbol}」`
@@ -618,31 +881,63 @@ export function ZhuyinPoolPanel({
               : isMatched
                 ? 'bg-[#059669]/35 border-[#34d399] text-[#ecfdf5] shadow-[0_0_14px_rgba(52,211,153,0.75)] ring-2 ring-[#34d399]/75 scale-105 z-10'
                 : heatedEntry
-                  ? 'bg-gradient-to-b from-[#7c2d12]/90 to-[#451409]/95 border-[#fb923c] text-[#ffedd5] shadow-[0_0_12px_rgba(249,115,22,0.8)] animate-pulse'
+                  ? `bg-gradient-to-b from-[#6b1d0b] via-[#3a0a06] to-[#240604] text-white z-10 ${
+                      isHeatedCritical
+                        ? 'border-[#fef08a] ring-1 ring-[#ef4444] animate-lava-critical-tile'
+                        : 'border-[#fb923c] animate-lava-molten-tile'
+                    }`
                   : isNew
                     ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_12px_rgba(250,204,21,0.55)] scale-105'
                     : accentClass
           }`}
         >
-          {tile.symbol}
+          {heatedEntry && !isSilenced && renderLavaTileFx(heatedEntry, isHeatedCritical)}
+          <span
+            className={
+              heatedEntry && !isSilenced
+                ? 'relative z-20 font-black text-white [text-shadow:0_0_4px_#090202,0_1px_4px_#000,0_0_8px_rgba(0,0,0,0.95)]'
+                : 'relative z-10 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'
+            }
+          >
+            {tile.symbol}
+          </span>
+          {tileCallout && (
+            <span
+              key={tileCallout.id}
+              aria-hidden="true"
+              className={`pointer-events-none absolute -top-2 left-1/2 z-30 whitespace-nowrap rounded px-1 py-0.5 text-[9px] font-black shadow-lg animate-lava-pop-callout ${
+                tileCallout.kind === 'explode'
+                  ? 'bg-[#dc2626] text-[#fef08a] border border-[#fde047]'
+                  : 'bg-[#ea580c] text-[#fffbeb] border border-[#fef08a]'
+              }`}
+            >
+              {tileCallout.label}
+            </span>
+          )}
           {isWeakness && !isSilenced && (
             <span
-              className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.9)]"
+              className="absolute -top-1 -left-1 z-20 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.9)]"
               title="命中首領弱點注音"
             />
           )}
           {isSilenced && (
-            <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-[#7c3aed] text-white flex items-center justify-center shadow">
+            <span className="absolute -top-1.5 -right-1.5 z-20 w-3.5 h-3.5 rounded-full bg-[#7c3aed] text-white flex items-center justify-center shadow">
               <Lock className="w-2 h-2" />
             </span>
           )}
           {heatedEntry && !isSilenced && (
-            <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#ea580c] text-[#fff7ed] text-[8px] font-mono font-black leading-tight shadow">
+            <span
+              className={`absolute -top-2 -right-1.5 z-20 px-1 rounded text-[8px] font-mono font-black leading-tight shadow ${
+                isHeatedCritical
+                  ? 'bg-[#dc2626] text-[#fef08a] ring-1 ring-[#fde047] animate-pulse'
+                  : 'bg-[#ea580c] text-[#fff7ed]'
+              }`}
+            >
               {heatedSec}s
             </span>
           )}
           {isNew && !heatedEntry && !isSilenced && (
-            <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
+            <span className="absolute -top-2 -right-1.5 z-20 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
               NEW
             </span>
           )}
@@ -657,6 +952,7 @@ export function ZhuyinPoolPanel({
     return (
       <button
         key={tile.id}
+        data-zhuyin-symbol={tile.symbol}
         type="button"
         disabled={disabled || !isLit || isSilenced}
         onClick={() => handleTileClick(tile.symbol)}
@@ -667,43 +963,90 @@ export function ZhuyinPoolPanel({
               ? `【過熱熔岩注音】使用傷害 +30%・破盾 +1（${heatedSec}秒後爆裂）`
               : undefined
         }
-        className={`relative inline-flex items-center justify-center min-w-[2.05rem] h-8 sm:min-w-[1.85rem] sm:h-7 px-1 rounded border font-bold text-sm sm:text-[13px] select-none transition-all duration-150 ${
+        className={`relative inline-flex items-center justify-center min-w-[2.2rem] h-9 sm:min-w-[1.85rem] sm:h-7 px-1 rounded border font-bold text-[15px] sm:text-[13px] select-none transition-all duration-120 active:scale-90 touch-manipulation ${
           isSilenced
             ? 'bg-[#1f1033]/85 border-[#a855f7]/75 text-[#a78bfa]/65 line-through opacity-70 cursor-not-allowed'
             : isSelected
-              ? 'bg-[#e0b354] border-[#fef08a] text-[#0d1018] shadow-[0_0_12px_rgba(250,204,21,0.85)] ring-2 ring-[#fef08a]/80 scale-105 z-10 cursor-pointer'
+              ? heatedEntry
+                ? 'bg-gradient-to-b from-[#f59e0b] via-[#ea580c] to-[#b91c1c] border-[#fef08a] text-[#fffbeb] shadow-[0_0_16px_rgba(253,224,71,0.95)] ring-2 ring-[#fef08a] scale-105 z-20 cursor-pointer'
+                : 'bg-[#e0b354] border-[#fef08a] text-[#0d1018] shadow-[0_0_12px_rgba(250,204,21,0.85)] ring-2 ring-[#fef08a]/80 scale-105 z-10 cursor-pointer'
               : isGuiding
                 ? heatedEntry
-                  ? 'bg-[#7c2d12] border-[#fb923c] text-[#fff7ed] shadow-[0_0_12px_rgba(249,115,22,0.8)] hover:scale-105 cursor-pointer'
+                  ? `bg-gradient-to-b from-[#7c2d12] via-[#450d08] to-[#240604] text-white z-10 hover:scale-110 cursor-pointer ${
+                      isHeatedCritical
+                        ? 'border-[#fef08a] ring-1 ring-[#ef4444] animate-lava-critical-tile'
+                        : 'border-[#fb923c] animate-lava-molten-tile'
+                    }`
                   : 'bg-[#0c2d2a] border-[#34d399] text-[#ecfdf5] shadow-[0_0_10px_rgba(52,211,153,0.5)] hover:bg-[#11423d] hover:scale-105 cursor-pointer'
                 : isLit
                   ? heatedEntry
-                    ? 'bg-gradient-to-b from-[#7c2d12]/90 to-[#451409]/95 border-[#fb923c] text-[#ffedd5] shadow-[0_0_12px_rgba(249,115,22,0.75)] hover:brightness-125 hover:scale-105 cursor-pointer'
+                    ? `bg-gradient-to-b from-[#6b1d0b] via-[#3a0a06] to-[#240604] text-white z-10 hover:brightness-125 hover:scale-110 cursor-pointer ${
+                        isHeatedCritical
+                          ? 'border-[#fef08a] ring-1 ring-[#ef4444] animate-lava-critical-tile'
+                          : 'border-[#fb923c] animate-lava-molten-tile'
+                      }`
                     : isNew
                       ? 'bg-[#362c14] border-[#fde047] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.5)] hover:brightness-125 cursor-pointer'
                       : `${accentClass} hover:brightness-125 hover:border-[#e0b354] hover:scale-105 active:scale-95 cursor-pointer`
-                  : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 scale-[0.95] cursor-not-allowed'
+                  : heatedEntry
+                    ? 'bg-gradient-to-b from-[#54140a]/85 to-[#1f0604]/95 border-[#f97316]/65 text-[#fed7aa]/85 opacity-65 scale-[0.96] cursor-not-allowed'
+                    : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 scale-[0.95] cursor-not-allowed'
         }`}
       >
-        {tile.symbol}
+        {heatedEntry && !isSilenced && renderLavaTileFx(heatedEntry, isHeatedCritical)}
+        <span
+          className={
+            heatedEntry && !isSilenced
+              ? 'relative z-20 font-black text-white [text-shadow:0_0_4px_#090202,0_1px_4px_#000,0_0_8px_rgba(0,0,0,0.95)]'
+              : 'relative z-10 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]'
+          }
+        >
+          {tile.symbol}
+        </span>
+        {tileCallout && (
+          <span
+            key={tileCallout.id}
+            aria-hidden="true"
+            className={`pointer-events-none absolute -top-2 left-1/2 z-30 whitespace-nowrap rounded px-1 py-0.5 text-[9px] font-black shadow-lg animate-lava-pop-callout ${
+              tileCallout.kind === 'explode'
+                ? 'bg-[#dc2626] text-[#fef08a] border border-[#fde047]'
+                : 'bg-[#ea580c] text-[#fffbeb] border border-[#fef08a]'
+            }`}
+          >
+            {tileCallout.label}
+          </span>
+        )}
+        {lastTappedTile?.symbol === tile.symbol && (
+          <span
+            key={lastTappedTile.key}
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-1 z-20 rounded border-2 border-[#fef08a] shadow-[0_0_12px_rgba(250,204,21,0.9)] animate-tile-tap-spark"
+          />
+        )}
         {isWeakness && isLit && (
           <span
-            className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.95)]"
+            className="absolute -top-1 -left-1 z-20 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_6px_rgba(250,204,21,0.95)]"
             title="命中首領弱點注音"
           />
         )}
         {isSilenced && (
-          <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-[#7c3aed] text-white flex items-center justify-center shadow">
+          <span className="absolute -top-1.5 -right-1.5 z-20 w-3.5 h-3.5 rounded-full bg-[#7c3aed] text-white flex items-center justify-center shadow">
             <Lock className="w-2 h-2" />
           </span>
         )}
-        {heatedEntry && isLit && !isSelected && (
-          <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#ea580c] text-[#fff7ed] text-[8px] font-mono font-black leading-tight shadow">
+        {heatedEntry && !isSilenced && !isSelected && (
+          <span
+            className={`absolute -top-2 -right-1.5 z-20 px-1 rounded text-[8px] font-mono font-black leading-tight shadow ${
+              isHeatedCritical
+                ? 'bg-[#dc2626] text-[#fef08a] ring-1 ring-[#fde047] animate-pulse'
+                : 'bg-[#ea580c] text-[#fff7ed]'
+            }`}
+          >
             {heatedSec}s
           </span>
         )}
         {isNew && isLit && !isSelected && !heatedEntry && (
-          <span className="absolute -top-2 -right-1.5 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
+          <span className="absolute -top-2 -right-1.5 z-20 px-1 rounded bg-[#facc15] text-[#11131a] text-[8px] font-black leading-tight">
             NEW
           </span>
         )}
@@ -713,8 +1056,146 @@ export function ZhuyinPoolPanel({
 
   return (
     <div
-      className={`${skin.panelClass} rounded-lg px-2.5 py-2 sm:px-3 sm:py-2 flex flex-col justify-between gap-1.5 transition-colors duration-300 h-full`}
+      ref={poolPanelRef}
+      data-zhuyin-pool-panel="true"
+      className={`${skin.panelClass} relative overflow-hidden rounded-lg px-2.5 py-2 sm:px-3 sm:py-2 flex flex-col justify-between gap-1.5 transition-colors duration-300 h-full ${
+        lavaBlastFlash
+          ? 'animate-lava-panel-blast'
+          : astralTearFlash
+            ? 'animate-astral-pool-tear'
+            : submitSuccessBurst
+              ? 'animate-composer-recoil-punch'
+              : ''
+      }`}
     >
+      {/* Hidden SVG Turbulence Filter & Flame Gradients for Organic Leaping Tile Flames */}
+      <svg aria-hidden="true" className="pointer-events-none absolute h-0 w-0">
+        <defs>
+          <linearGradient id="lavaCrownOuter" x1="0%" y1="100%" x2="0%" y2="0%">
+            <stop offset="0%" stopColor="#dc2626" stopOpacity="0.95" />
+            <stop offset="55%" stopColor="#f97316" stopOpacity="0.9" />
+            <stop offset="100%" stopColor="#fde047" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="lavaCrownCore" x1="0%" y1="100%" x2="0%" y2="0%">
+            <stop offset="0%" stopColor="#fb923c" stopOpacity="0.98" />
+            <stop offset="50%" stopColor="#fef08a" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+          </linearGradient>
+          <filter id="lava-flame-turbulence" x="-25%" y="-25%" width="150%" height="150%">
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.06 0.14"
+              numOctaves="2"
+              seed="7"
+              result="noise"
+            />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="noise"
+              scale="3.2"
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
+
+      {/* Ambient Radiant Volcanic Heat Haze when Overheated Lava Tiles are active */}
+      {myHeatedTiles.length > 0 && !paused && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 z-0 rounded-lg transition-opacity duration-300 ${
+            hasCriticalLavaTile ? 'opacity-100' : 'opacity-70'
+          }`}
+          style={{
+            background: hasCriticalLavaTile
+              ? 'radial-gradient(ellipse at 50% 100%, rgba(239, 68, 68, 0.24) 0%, rgba(249, 115, 22, 0.1) 48%, transparent 78%)'
+              : 'radial-gradient(ellipse at 50% 100%, rgba(249, 115, 22, 0.18) 0%, rgba(220, 38, 38, 0.07) 48%, transparent 76%)',
+            boxShadow: hasCriticalLavaTile
+              ? 'inset 0 0 26px rgba(239, 68, 68, 0.42)'
+              : 'inset 0 0 18px rgba(249, 115, 22, 0.24)',
+          }}
+        />
+      )}
+
+      {/* Real-Time HTML5 Canvas Additive Fire, Ember & Volcanic Explosion Overlay */}
+      <LavaPoolCanvasVfx
+        containerRef={poolPanelRef}
+        heatedTiles={myHeatedTiles}
+        burstQueue={lavaBurstQueue}
+        paused={paused}
+      />
+
+      {/* Pre-Devour Gravitational Pull Tension Rim along top of Zhuyin Pool */}
+      {isAstralPullWarning && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 rounded-lg animate-pulse"
+          style={{
+            background:
+              stageId === 'babel_abyss'
+                ? 'linear-gradient(180deg, rgba(232, 121, 249, 0.24) 0%, rgba(251, 113, 133, 0.08) 38%, transparent 70%)'
+                : 'linear-gradient(180deg, rgba(168, 85, 247, 0.24) 0%, rgba(56, 189, 248, 0.08) 38%, transparent 70%)',
+            boxShadow:
+              stageId === 'babel_abyss'
+                ? 'inset 0 2px 18px rgba(232, 121, 249, 0.5)'
+                : 'inset 0 2px 18px rgba(168, 85, 247, 0.5)',
+          }}
+        />
+      )}
+
+      {/* Upward Cosmic Void-Tear Suction Flash when Boss rips a tile from the pool */}
+      {astralTearFlash && (
+        <div
+          key={`astral_tear_${astralTearFlash.key}`}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 rounded-lg border-2 border-[#e879f9] animate-astral-tear-flash"
+          style={{
+            background:
+              stageId === 'babel_abyss'
+                ? 'linear-gradient(0deg, transparent 10%, rgba(217, 70, 239, 0.34) 55%, rgba(251, 113, 133, 0.42) 100%)'
+                : 'linear-gradient(0deg, transparent 10%, rgba(168, 85, 247, 0.34) 55%, rgba(56, 189, 248, 0.4) 100%)',
+            boxShadow: 'inset 0 0 32px rgba(192, 132, 252, 0.85)',
+          }}
+        />
+      )}
+
+      {/* Scorching Volcanic Detonation Screen-Edge Flash when a Heated Tile Explodes */}
+      {lavaBlastFlash && (
+        <div
+          key={`lava_blast_${lavaBlastFlash.key}`}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 rounded-lg border-2 border-[#fde047] animate-lava-scorch-flash"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 60%, rgba(254, 240, 138, 0.32) 0%, rgba(249, 115, 22, 0.34) 42%, rgba(220, 38, 38, 0.48) 100%)',
+            boxShadow: 'inset 0 0 38px rgba(239, 68, 68, 0.9), 0 0 24px rgba(249, 115, 22, 0.75)',
+          }}
+        />
+      )}
+
+      {/* Luminous Particle Sweep Overlay across Zhuyin Pool on Word Launch */}
+      {submitSuccessBurst && (
+        <div
+          key={`panel_launch_${submitSuccessBurst.id}`}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-lg"
+        >
+          <div
+            className="absolute inset-y-0 w-1/2 animate-composer-launch-sweep"
+            style={{
+              background: `linear-gradient(90deg, transparent 0%, ${submitSuccessBurst.colorHex}45 45%, #ffffffaa 62%, ${submitSuccessBurst.colorHex}35 80%, transparent 100%)`,
+            }}
+          />
+          <div
+            className="absolute inset-0 rounded-lg border-2 animate-vfx-crit-flash"
+            style={{
+              borderColor: submitSuccessBurst.colorHex,
+              boxShadow: `inset 0 0 24px ${submitSuccessBurst.colorHex}66`,
+            }}
+          />
+        </div>
+      )}
       {/* Compact Header: Pool Progress + Subtle Mode Toggle */}
       <div
         className={`flex items-center justify-between gap-2 pb-1 border-b ${skin.headerBorderClass}`}
@@ -809,11 +1290,11 @@ export function ZhuyinPoolPanel({
                 <Lightbulb className="w-3.5 h-3.5 text-[#facc15] shrink-0 animate-pulse" />
                 <span className="truncate">
                   <strong className="text-[#7dd3fc]">小羊【{lambHint.lambName}】靈感：</strong>
-                  卡池可組「
+                  卡池可組未拼過的「
                   <strong className="text-[#fef08a] text-sm font-black mx-0.5">
                     {lambHint.firstChar}
                   </strong>
-                  …」開頭的 <strong className="font-mono">{lambHint.wordLength}</strong> 字詞
+                  …」開頭 <strong className="font-mono">{lambHint.wordLength}</strong> 字詞
                   {lambHint.hitsWeakness && (
                     <span className="ml-1.5 text-[#facc15] font-bold">· 命中弱點</span>
                   )}
@@ -832,13 +1313,33 @@ export function ZhuyinPoolPanel({
           {(myHeatedTiles.length > 0 || silencedSymbol || recentAbsorbedSymbol) && (
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px]">
               {myHeatedTiles.length > 0 && (
-                <div className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[#f97316]/70 bg-[#2d1209]/90 text-[#fed7aa]">
-                  <Flame className="w-3 h-3 text-[#fb923c] shrink-0" />
-                  <span className="truncate">
-                    <strong className="text-[#ffedd5]">
-                      過熱熔岩「{myHeatedTiles.map((h) => h.symbol).join('、')}」
+                <div
+                  className={`relative overflow-hidden flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors ${
+                    hasCriticalLavaTile
+                      ? 'border-[#fde047] bg-gradient-to-r from-[#581209]/95 via-[#7c1d0c]/95 to-[#450a0a]/95 text-[#fef08a] shadow-[0_0_16px_rgba(239,68,68,0.65)]'
+                      : 'border-[#f97316]/85 bg-gradient-to-r from-[#3a1207]/95 via-[#4d180a]/95 to-[#2d0d06]/95 text-[#fed7aa] shadow-[0_0_12px_rgba(249,115,22,0.4)]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-[#fde047]/35 to-transparent animate-lava-strip-sweep"
+                  />
+                  <Flame
+                    className={`relative z-10 w-3.5 h-3.5 shrink-0 ${
+                      hasCriticalLavaTile ? 'text-[#fef08a] animate-bounce' : 'text-[#fb923c]'
+                    }`}
+                  />
+                  <span className="relative z-10 truncate">
+                    <strong className="text-[#fffbeb]">
+                      過熱熔岩「
+                      {myHeatedTiles
+                        .map((h) => `${h.symbol} ${Math.ceil(h.remainingMs / 1000)}s`)
+                        .join('・')}
+                      」
                     </strong>
-                    ：趁熱組詞傷害 +30%・破盾 +1，逾時自爆
+                    {hasCriticalLavaTile
+                      ? ' 即將爆裂！快趁熱打出 +30% 傷・破盾 +1！'
+                      : '：趁熱組詞傷害 +30%・破盾 +1，逾時爆裂灼傷'}
                   </span>
                 </div>
               )}
@@ -852,11 +1353,12 @@ export function ZhuyinPoolPanel({
                 </div>
               )}
               {recentAbsorbedSymbol && (
-                <div className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[#fb7185]/80 bg-[#321020]/95 text-[#fecdd3] animate-pulse">
-                  <AlertCircle className="w-3 h-3 text-[#fb7185] shrink-0" />
+                <div className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[#e879f9]/85 bg-gradient-to-r from-[#2e103d]/95 via-[#3d102a]/95 to-[#220a2e]/95 text-[#fae8ff] shadow-[0_0_14px_rgba(192,132,252,0.45)] animate-pulse">
+                  <AlertCircle className="w-3 h-3 text-[#f0abfc] shrink-0" />
                   <span className="truncate">
                     <strong className="text-white">
-                      注音「{recentAbsorbedSymbol}」已被星界巨像吸收！
+                      注音「{recentAbsorbedSymbol}」已被
+                      {stageId === 'babel_abyss' ? '吞言巨獸' : '星界巨像'}吸走吞噬！
                     </strong>
                     持續打詞可重新解鎖新注音
                   </span>
@@ -867,47 +1369,88 @@ export function ZhuyinPoolPanel({
 
           {/* TOP COMPOSER & HYBRID CANDIDATE STRIP (Pool Mode) OR Classic Input (Keyboard Mode) */}
           {inputMode === 'pool' ? (
-            <div className="space-y-1.5">
-              {/* Full-Width Composer Readout Bar */}
-              <div
-                className={`w-full min-h-[2rem] px-2.5 py-0.5 rounded-md border flex items-center gap-1.5 overflow-x-auto ${skin.inputClass}`}
-              >
-                {committedChars && (
-                  <span className="text-sm font-black tracking-wide text-[#fef08a] shrink-0">
-                    {committedChars}
-                  </span>
-                )}
-                {pendingSyllables.map((syl, idx) => (
-                  <span
-                    key={`${syl}_${idx}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#182940] border border-[#38bdf8]/60 text-[11px] font-bold text-[#e0f2fe] shrink-0"
+            <div className="space-y-1">
+              {/* Composer Readout Bar + Mobile Inline Backspace/Clear/Send Controls (zero extra bottom row on phones!) */}
+              <div className="flex items-stretch gap-1">
+                <div
+                  data-zhuyin-composer="true"
+                  className={`flex-1 min-w-0 min-h-[2.25rem] sm:min-h-[2rem] px-2.5 py-0.5 rounded-md border flex items-center gap-1.5 overflow-x-auto ${skin.inputClass}`}
+                >
+                  {committedChars && (
+                    <span className="text-sm font-black tracking-wide text-[#fef08a] shrink-0">
+                      {committedChars}
+                    </span>
+                  )}
+                  {pendingSyllables.map((syl, idx) => (
+                    <span
+                      key={`${syl}_${idx}`}
+                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#182940] border border-[#38bdf8]/60 text-[11px] font-bold text-[#e0f2fe] shrink-0"
+                    >
+                      {formatTonedSyllableDisplay(syl)}
+                    </span>
+                  ))}
+                  {hasDraft && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#2e2410] border border-[#facc15] text-[11px] font-black text-[#fef08a] shrink-0 animate-pulse">
+                      {lighting.draftBase}
+                    </span>
+                  )}
+                  {!hasPoolBuffer && (
+                    <span className="text-[11px] text-[#64748b] truncate select-none">
+                      {revivingTargetName
+                        ? `長按復活【${revivingTargetName}】中…`
+                        : disabled
+                          ? '戰鬥結束或角色已陣亡'
+                          : '點注音＋聲調拼詞'}
+                    </span>
+                  )}
+                  {(loadingCandidates || submittingWord) && (
+                    <Loader2 className="w-3.5 h-3.5 text-[#e0b354] animate-spin ml-auto shrink-0" />
+                  )}
+                </div>
+
+                {/* Mobile-only inline action buttons right beside the composer readout */}
+                <div className="flex sm:hidden items-stretch gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={disabled || !hasPoolBuffer}
+                    onClick={handlePoolBackspace}
+                    aria-label="倒退一格"
+                    title="倒退一格"
+                    className="inline-flex items-center justify-center w-9 rounded-md border border-[#33405c] bg-[#141a29] text-[#cbd5e1] active:scale-90 disabled:opacity-30 cursor-pointer touch-manipulation"
                   >
-                    {formatTonedSyllableDisplay(syl)}
-                  </span>
-                ))}
-                {hasDraft && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#2e2410] border border-[#facc15] text-[11px] font-black text-[#fef08a] shrink-0 animate-pulse">
-                    {lighting.draftBase}
-                  </span>
-                )}
-                {!hasPoolBuffer && (
-                  <span className="text-[11px] text-[#64748b] truncate select-none">
-                    {revivingTargetName
-                      ? `正在長按復活【${revivingTargetName}】，放開即可恢復輸入注音…`
-                      : disabled
-                        ? '戰鬥結束或角色已陣亡'
-                        : '點擊下方注音與聲調拼詞（可連拼選同音詞或逐字點選）'}
-                  </span>
-                )}
-                {(loadingCandidates || submittingWord) && (
-                  <Loader2 className="w-3.5 h-3.5 text-[#e0b354] animate-spin ml-auto shrink-0" />
-                )}
+                    <Delete className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled || !hasPoolBuffer}
+                    onClick={() => {
+                      sound.playTileUndo();
+                      triggerHaptic(6);
+                      clearPoolComposer();
+                    }}
+                    aria-label="清空目前拼音"
+                    title="清空"
+                    className="inline-flex items-center justify-center w-9 rounded-md border border-[#33405c] bg-[#141a29] text-[#94a3b8] active:scale-90 disabled:opacity-30 cursor-pointer touch-manipulation"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSubmitPoolWord}
+                    onClick={handlePoolSubmitClick}
+                    aria-label="送出集能"
+                    className={`inline-flex items-center justify-center gap-1 px-2.5 rounded-md font-black text-xs whitespace-nowrap active:scale-95 disabled:opacity-35 transition-transform cursor-pointer touch-manipulation ${skin.submitBtnClass}`}
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>送出</span>
+                  </button>
+                </div>
               </div>
 
               {/* FIXED-HEIGHT HYBRID CANDIDATE BAR (方式 B) — Also displays compact feedback/errors when idle */}
               <div
                 key={!hasPoolBuffer && wordFeedback && !wordFeedback.ok ? `pool_err_${errorShakeKey}` : 'pool_bar'}
-                className={`h-8 rounded-md border px-2 flex items-center gap-1.5 overflow-x-auto transition-colors ${
+                className={`h-9 sm:h-8 rounded-md border px-2 flex items-center gap-1.5 overflow-x-auto transition-colors ${
                   !hasPoolBuffer && wordFeedback && !wordFeedback.ok
                     ? 'border-[#fb7185]/80 bg-[#2a1218]/95 animate-hit'
                     : 'border-[#2a344c] bg-[#0b0f19]/90'
@@ -921,35 +1464,59 @@ export function ZhuyinPoolPanel({
                         <span className="text-[10px] font-bold text-[#e0b354] whitespace-nowrap select-none">
                           詞彙:
                         </span>
-                        {wordCandidates.map((cand) => (
-                          <button
-                            key={cand.word}
-                            type="button"
-                            disabled={disabled || cand.used || submittingWord}
-                            onClick={() => handlePickFullWord(cand)}
-                            className={`inline-flex items-center gap-1 h-7 px-2.5 rounded border text-xs font-black transition-all whitespace-nowrap shrink-0 ${
-                              cand.used
-                                ? 'bg-[#151822] border-[#282f42] text-[#64748b] line-through cursor-not-allowed'
-                                : cand.hitsWeakness
-                                  ? 'bg-[#36280d] border-[#facc15] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.45)] hover:bg-[#4a3712] cursor-pointer'
-                                  : 'bg-[#122b29] border-[#34d399]/80 text-[#ecfdf5] shadow-[0_0_8px_rgba(52,211,153,0.3)] hover:bg-[#173a37] cursor-pointer'
-                            }`}
-                            title={
-                              cand.used
-                                ? '本場已使用過此詞'
-                                : `點選立即施放「${committedChars}${cand.word}」`
-                            }
-                          >
-                            <span>{committedChars ? `${committedChars}${cand.word}` : cand.word}</span>
-                            {cand.used ? (
-                              <span className="text-[9px] font-semibold">已用</span>
-                            ) : cand.isBible ? (
-                              <span className="text-[9px] text-[#fde047]">聖</span>
-                            ) : cand.isIdiom ? (
-                              <span className="text-[9px] text-[#7dd3fc]">成</span>
-                            ) : null}
-                          </button>
-                        ))}
+                        {wordCandidates.map((cand) => {
+                          const fullWord = committedChars ? `${committedChars}${cand.word}` : cand.word;
+                          const baseSyllables = pendingSyllables.map((s) => s.replace(/[ˊˇˋ˙]/g, ''));
+                          const hitsCreativeWeakness =
+                            !cand.used &&
+                            (Boolean(cand.hitsWeakness) ||
+                              (targetWeaknesses.length > 0 &&
+                                getHitWeaknesses(
+                                  {
+                                    word: fullWord,
+                                    category: cand.isBible
+                                      ? 'bible'
+                                      : cand.isIdiom
+                                        ? 'idiom'
+                                        : 'general',
+                                    isBible: cand.isBible,
+                                    isIdiom: cand.isIdiom,
+                                    syllables: baseSyllables,
+                                  },
+                                  targetWeaknesses,
+                                ).length > 0));
+                          return (
+                            <button
+                              key={cand.word}
+                              type="button"
+                              disabled={disabled || cand.used || submittingWord}
+                              onClick={() => handlePickFullWord(cand)}
+                              className={`inline-flex items-center gap-1 h-8 sm:h-7 px-2.5 rounded border text-xs font-black transition-all active:scale-95 touch-manipulation whitespace-nowrap shrink-0 ${
+                                cand.used
+                                  ? 'bg-[#151822] border-[#282f42] text-[#64748b] line-through cursor-not-allowed'
+                                  : hitsCreativeWeakness
+                                    ? 'bg-[#36280d] border-[#facc15] text-[#fef08a] shadow-[0_0_10px_rgba(250,204,21,0.45)] hover:bg-[#4a3712] cursor-pointer'
+                                    : 'bg-[#122b29] border-[#34d399]/80 text-[#ecfdf5] shadow-[0_0_8px_rgba(52,211,153,0.3)] hover:bg-[#173a37] cursor-pointer'
+                              }`}
+                              title={
+                                cand.used
+                                  ? '本場已使用過此詞'
+                                  : hitsCreativeWeakness
+                                    ? `命中首領弱點！點選立即施放「${fullWord}」`
+                                    : `點選立即施放「${fullWord}」`
+                              }
+                            >
+                              <span>{fullWord}</span>
+                              {cand.used ? (
+                                <span className="text-[9px] font-semibold">已用</span>
+                              ) : cand.isBible ? (
+                                <span className="text-[9px] text-[#fde047]">聖</span>
+                              ) : cand.isIdiom ? (
+                                <span className="text-[9px] text-[#7dd3fc]">成</span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
                         <span aria-hidden="true" className="text-[#334155] mx-0.5">|</span>
                       </div>
                     )}
@@ -965,7 +1532,7 @@ export function ZhuyinPoolPanel({
                           type="button"
                           disabled={disabled || submittingWord}
                           onClick={() => handlePickSingleChar(ch)}
-                          className="inline-flex items-center justify-center min-w-[1.8rem] h-7 px-1.5 rounded border border-[#313d57] bg-[#151b2b] text-sm font-bold text-[#f3efe6] hover:border-[#e0b354] hover:bg-[#232b40] hover:text-[#fef08a] transition-colors cursor-pointer shrink-0"
+                          className="inline-flex items-center justify-center min-w-[2.1rem] h-8 sm:min-w-[1.8rem] sm:h-7 px-1.5 rounded border border-[#313d57] bg-[#151b2b] text-sm font-bold text-[#f3efe6] hover:border-[#e0b354] hover:bg-[#232b40] hover:text-[#fef08a] active:scale-90 transition-all touch-manipulation cursor-pointer shrink-0"
                         >
                           {ch}
                         </button>
@@ -1155,6 +1722,7 @@ export function ZhuyinPoolPanel({
                           : '直接輸入繁中詞語、聖經詞或成語，按 Enter 集能破盾…'
                     }
                     autoFocus
+                    data-zhuyin-composer="true"
                     className={`w-full h-9 px-3 pr-8 rounded-md border text-base sm:text-sm font-semibold text-[#f3efe6] placeholder:text-[#64748b] placeholder:text-xs placeholder:font-normal focus:outline-none disabled:opacity-45 transition-colors ${
                       localKeyboardError || (activeVerification && !activeVerification.valid)
                         ? 'bg-[#1b0e13] border-[#fb7185] focus:border-[#fb7185]'
@@ -1416,9 +1984,9 @@ export function ZhuyinPoolPanel({
                             type="button"
                             disabled={disabled || !isToneLit}
                             onClick={() => handleToneClick(t.tone)}
-                            className={`inline-flex items-center justify-center h-8 sm:h-7 px-2 min-w-[2.1rem] sm:min-w-[2rem] rounded border text-xs font-black select-none transition-all duration-150 ${
+                            className={`inline-flex items-center justify-center h-9 sm:h-7 px-2 min-w-[2.25rem] sm:min-w-[2rem] rounded border text-xs font-black select-none transition-all duration-120 touch-manipulation ${
                               isToneLit
-                                ? 'bg-[#12334d] border-[#38bdf8] text-[#e0f2fe] shadow-[0_0_10px_rgba(56,189,248,0.6)] hover:bg-[#1a486b] hover:scale-105 active:scale-95 cursor-pointer'
+                                ? 'bg-[#12334d] border-[#38bdf8] text-[#e0f2fe] shadow-[0_0_10px_rgba(56,189,248,0.6)] hover:bg-[#1a486b] hover:scale-105 active:scale-90 cursor-pointer'
                                 : 'bg-[#0d111b]/60 border-[#1e2638]/70 text-[#475569] opacity-25 cursor-not-allowed'
                             }`}
                             title={`${t.label}（${t.displayMark}）`}
@@ -1445,35 +2013,33 @@ export function ZhuyinPoolPanel({
               </div>
             </div>
 
-            {/* Action Keypad: Bottom thumb bar on mobile portrait (< sm), right-hand keypad on landscape/desktop (sm+) */}
+            {/* Desktop/Tablet Right-Hand Action Keypad (hidden on mobile portrait because inline composer actions handle it!) */}
             {inputMode === 'pool' && (
-              <div className="shrink-0 pt-1.5 sm:pt-0 border-t sm:border-t-0 sm:w-[5rem] sm:pl-2 sm:border-l border-[#2a344c]/80 grid grid-cols-4 sm:flex sm:flex-col gap-1.5 sm:gap-1">
-                <div className="col-span-2 sm:col-span-1 grid grid-cols-2 gap-1.5 sm:gap-1">
+              <div className="hidden sm:flex shrink-0 sm:w-[5rem] sm:pl-2 sm:border-l border-[#2a344c]/80 flex-col gap-1">
+                <div className="grid grid-cols-2 gap-1">
                   <button
                     type="button"
                     disabled={disabled || !hasPoolBuffer}
                     onClick={handlePoolBackspace}
-                    className="inline-flex items-center justify-center gap-1 h-9 sm:h-7 rounded border border-[#33405c] bg-[#141a29] text-[#cbd5e1] hover:border-[#e0b354] hover:text-white disabled:opacity-35 cursor-pointer text-xs sm:text-[11px]"
+                    className="inline-flex items-center justify-center gap-1 h-7 rounded border border-[#33405c] bg-[#141a29] text-[#cbd5e1] hover:border-[#e0b354] hover:text-white disabled:opacity-35 cursor-pointer text-[11px]"
                     title="倒退一格 (Backspace)"
                     aria-label="倒退一格"
                   >
                     <Delete className="w-3.5 h-3.5" />
-                    <span className="sm:hidden">倒退</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={disabled || !hasPoolBuffer}
                     onClick={() => {
-                      sound.playCursor();
+                      sound.playTileUndo();
                       clearPoolComposer();
                     }}
-                    className="inline-flex items-center justify-center gap-1 h-9 sm:h-7 rounded border border-[#33405c] bg-[#141a29] text-[#94a3b8] hover:border-[#fb7185] hover:text-[#fecdd3] disabled:opacity-35 cursor-pointer text-xs sm:text-[11px]"
+                    className="inline-flex items-center justify-center gap-1 h-7 rounded border border-[#33405c] bg-[#141a29] text-[#94a3b8] hover:border-[#fb7185] hover:text-[#fecdd3] disabled:opacity-35 cursor-pointer text-[11px]"
                     title="清空目前拼音"
                     aria-label="清空目前拼音"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span className="sm:hidden">清空</span>
                   </button>
                 </div>
 
@@ -1481,7 +2047,7 @@ export function ZhuyinPoolPanel({
                   type="button"
                   disabled={!canSubmitPoolWord}
                   onClick={handlePoolSubmitClick}
-                  className={`col-span-2 sm:col-span-1 h-9 sm:h-auto sm:flex-1 sm:min-h-[3.25rem] inline-flex sm:flex-col items-center justify-center gap-1 sm:gap-0.5 px-2 sm:px-1.5 rounded-md font-bold text-xs leading-tight disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap ${skin.submitBtnClass}`}
+                  className={`flex-1 min-h-[3.25rem] inline-flex flex-col items-center justify-center gap-0.5 px-1.5 rounded-md font-bold text-xs leading-tight disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap ${skin.submitBtnClass}`}
                   title="送出目前組好的詞彙集能攻擊 (Enter)"
                 >
                   <Send className="w-3.5 h-3.5" />

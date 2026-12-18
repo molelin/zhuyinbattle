@@ -26,7 +26,7 @@
         "stageId": {
           "type": "string",
           "description": "Selected adventure stage or PvP arena identifier.",
-          "enum": ["ancient_forest", "ember_ruins", "astral_sanctum"]
+          "enum": ["ancient_forest", "ember_ruins", "astral_sanctum", "babel_abyss"]
         },
         "dictSettings": {
           "type": "object",
@@ -135,12 +135,12 @@
             "redraw_pool",
             "toggle_pause",
             "set_revive",
-            "pat_lamb"
+            "send_ping"
           ]
         },
         "payload": {
           "type": "object",
-          "description": "Structured action parameters (jobId, team, word, verifiedWord, targetId, skillId)."
+          "description": "Structured action parameters (jobId, team, word, verifiedWord, targetId, skillId, pingKind for SOS/tactical/praise signals)."
         },
         "createdAt": {
           "type": "string",

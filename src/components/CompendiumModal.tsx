@@ -1,23 +1,36 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, Loader2, Search, X } from 'lucide-react';
+import { BookOpen, Lightbulb, Loader2, Search, X } from 'lucide-react';
 import {
   ALL_ZHUYIN_SYMBOLS,
   DICTIONARY,
   getCategoryLabel,
 } from '../shared/dictionary.ts';
-import { JOB_LIST } from '../shared/jobs.ts';
-import type { WordCategory, WordVerificationResult } from '../shared/types.ts';
+import {
+  JOB_LIST,
+  STAGE_LIST,
+  STAGE_SIGNATURE_THEME_WEAKNESS,
+} from '../shared/jobs.ts';
+import type { StageId, WordCategory, WordVerificationResult } from '../shared/types.ts';
+import { BOSS_PHASE_EVOLUTION_BY_STAGE } from '../utils/bossAwakenedSprites.ts';
+import { loadBossAwakeningCodex } from '../utils/storage.ts';
 import { verifyWordWithFallback } from '../utils/wordApiClient.ts';
-import { HeroPixelSprite } from './PixelSprites.tsx';
+import { HeroPixelSprite, MonsterPixelSprite, getBossFormLabel } from './PixelSprites.tsx';
 
 interface CompendiumModalProps {
   onClose: () => void;
 }
 
 export function CompendiumModal({ onClose }: CompendiumModalProps) {
-  const [tab, setTab] = useState<'live' | 'words' | 'jobs'>('live');
+  const [tab, setTab] = useState<'live' | 'words' | 'jobs' | 'bosses'>('live');
   const [categoryFilter, setCategoryFilter] = useState<'all' | WordCategory>('all');
   const [query, setQuery] = useState('');
+  const [bossCodex] = useState(() => loadBossAwakeningCodex());
+  const [previewPhaseByStage, setPreviewPhaseByStage] = useState<Record<StageId, 1 | 2 | 3>>({
+    ancient_forest: 2,
+    ember_ruins: 2,
+    astral_sanctum: 2,
+    babel_abyss: 2,
+  });
 
   // Live Lookup state
   const [liveTerm, setLiveTerm] = useState('');
@@ -112,6 +125,17 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
               }`}
             >
               六大職業詳解
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('bosses')}
+              className={`px-3.5 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                tab === 'bosses'
+                  ? 'bg-[#e0b354] text-[#11131a]'
+                  : 'text-[#cbd5e1] hover:text-white'
+              }`}
+            >
+              魔王覺醒圖鑑
             </button>
           </div>
 
@@ -316,6 +340,154 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {tab === 'bosses' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#a39c8d]">
+                <span>
+                  點擊下方形態按鈕可即時切換欣賞各關魔王「通常態」與「覺醒進化態」HD-2D 立繪，並查看新手破防攻略。
+                </span>
+                <span className="font-mono tabular-nums text-[#e0b354]">
+                  本機已見證覺醒：
+                  {
+                    STAGE_LIST.filter((st) => (bossCodex[st.id]?.maxPhaseSeen ?? 0) >= 2).length
+                  }{' '}
+                  / {STAGE_LIST.length}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {STAGE_LIST.map((stage) => {
+                  const evoMeta = BOSS_PHASE_EVOLUTION_BY_STAGE[stage.id];
+                  const codexEntry = bossCodex[stage.id];
+                  const activePhase = previewPhaseByStage[stage.id] ?? 2;
+                  const maxPhaseSeen = codexEntry?.maxPhaseSeen ?? 0;
+                  const victories = codexEntry?.victories ?? 0;
+                  const sigWeakness = STAGE_SIGNATURE_THEME_WEAKNESS[stage.id];
+                  const formLabel = getBossFormLabel(stage.boss.key, activePhase);
+                  const phaseOptions: Array<{ phase: 1 | 2 | 3; label: string }> =
+                    stage.id === 'babel_abyss'
+                      ? [
+                          { phase: 1, label: '一階' },
+                          { phase: 2, label: '二階覺醒' },
+                          { phase: 3, label: '三階終末' },
+                        ]
+                      : [
+                          { phase: 1, label: '一階通常' },
+                          { phase: 2, label: '二階覺醒' },
+                        ];
+
+                  const haloHex =
+                    activePhase === 3
+                      ? '#facc15'
+                      : activePhase === 2
+                        ? evoMeta.phase2PrimaryHex
+                        : '#94a3b8';
+
+                  return (
+                    <div
+                      key={stage.id}
+                      className="rounded-md bg-[#141824] border border-[#2d3548] p-4 flex flex-col gap-3"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[11px] text-[#94a3b8]">
+                            <span>{stage.chapter}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{stage.name}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums text-[#e0b354]">
+                              {victories > 0
+                                ? `已討伐 ${victories} 次`
+                                : maxPhaseSeen >= 2
+                                  ? '已見證覺醒'
+                                  : '攻略預覽中'}
+                            </span>
+                          </div>
+                          <h3 className="font-display text-lg font-bold text-[#f3efe6] mt-0.5">
+                            {stage.boss.name}
+                          </h3>
+                          <div
+                            className="text-xs font-semibold mt-0.5"
+                            style={{ color: activePhase >= 2 ? evoMeta.phase2RimHex : '#cbd5e1' }}
+                          >
+                            目前形態：{formLabel}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 p-0.5 bg-[#0e121d] rounded border border-[#2a3245] shrink-0">
+                          {phaseOptions.map((opt) => (
+                            <button
+                              key={opt.phase}
+                              type="button"
+                              onClick={() =>
+                                setPreviewPhaseByStage((prev) => ({
+                                  ...prev,
+                                  [stage.id]: opt.phase,
+                                }))
+                              }
+                              className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                activePhase === opt.phase
+                                  ? 'bg-[#e0b354] text-[#11131a]'
+                                  : 'text-[#cbd5e1] hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4">
+                        <div className="relative shrink-0 w-28 h-28 rounded-md bg-[#0b0e17] border border-[#252d40] flex items-center justify-center overflow-hidden">
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-2 rounded-full blur-md opacity-55"
+                            style={{
+                              background: `radial-gradient(circle, ${haloHex}66 0%, transparent 72%)`,
+                            }}
+                          />
+                          <div className="relative z-10">
+                            <MonsterPixelSprite
+                              monsterKey={stage.boss.key}
+                              size={96}
+                              facing="left"
+                              bossPhase={activePhase}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1.5 text-xs">
+                          <div className="text-[#cbd5e1] leading-relaxed">
+                            {activePhase === 3
+                              ? evoMeta.phase3Subtitle ?? evoMeta.phase2Subtitle
+                              : activePhase === 2
+                                ? evoMeta.phase2Subtitle
+                                : stage.description}
+                          </div>
+                          <div className="text-[11px] text-[#facc15]">
+                            專屬破盾弱點：{sigWeakness.shortLabel}（{sigWeakness.label.replace(/^弱：/, '')}）
+                          </div>
+                          <div className="text-[11px] text-[#94a3b8]">
+                            二階必殺特寫：{evoMeta.phase2SignatureUltimates.join('、')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-2.5 border-t border-[#262e42] flex items-start gap-2 text-xs text-[#fef08a]">
+                        <Lightbulb className="w-4 h-4 text-[#facc15] shrink-0 mt-0.5" />
+                        <span className="leading-relaxed">
+                          {activePhase === 3
+                            ? evoMeta.phase3FriendlyTip ?? evoMeta.phase2FriendlyTip
+                            : evoMeta.phase2FriendlyTip}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

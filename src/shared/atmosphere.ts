@@ -96,18 +96,21 @@ const STAGE_TIME_SEQUENCE: Record<StageId, TimeOfDayId[]> = {
   ancient_forest: ['dawn', 'day', 'dusk', 'night'],
   ember_ruins: ['dusk', 'night', 'dawn', 'day'],
   astral_sanctum: ['night', 'dawn', 'day', 'dusk'],
+  babel_abyss: ['night', 'dusk', 'night', 'dawn'],
 };
 
 const STAGE_WEATHER_SEQUENCE: Record<StageId, WeatherId[]> = {
   ancient_forest: ['clear', 'rain', 'storm', 'clear', 'rain'],
   ember_ruins: ['ember_ash', 'clear', 'storm', 'ember_ash', 'storm'],
   astral_sanctum: ['starfall', 'clear', 'storm', 'starfall', 'rain'],
+  babel_abyss: ['ember_ash', 'storm', 'starfall', 'storm', 'ember_ash'],
 };
 
 const STAGE_PHASE2_WEATHER: Record<StageId, WeatherId> = {
   ancient_forest: 'storm',
   ember_ruins: 'ember_ash',
   astral_sanctum: 'starfall',
+  babel_abyss: 'storm',
 };
 
 export function createInitialAtmosphere(stageId: StageId): StageAtmosphereState {
@@ -124,7 +127,7 @@ export function createInitialAtmosphere(stageId: StageId): StageAtmosphereState 
 export function computeAtmosphereForElapsed(
   stageId: StageId,
   elapsedMs: number,
-  bossPhase: 1 | 2,
+  bossPhase: 1 | 2 | 3,
   prev?: StageAtmosphereState,
 ): { state: StageAtmosphereState; timeChanged: boolean; weatherChanged: boolean } {
   const safeElapsed = Math.max(0, elapsedMs);
@@ -136,7 +139,9 @@ export function computeAtmosphereForElapsed(
 
   const timeOfDay = timeSeq[timeIdx];
   let weather = weatherSeq[weatherIdx];
-  if (bossPhase === 2 && weather === 'clear') {
+  if (bossPhase >= 3 && stageId === 'babel_abyss') {
+    weather = 'starfall';
+  } else if (bossPhase >= 2 && weather === 'clear') {
     weather = STAGE_PHASE2_WEATHER[stageId];
   }
 
