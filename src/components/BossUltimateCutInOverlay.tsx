@@ -74,7 +74,8 @@ export function BossUltimateCutInOverlay({
   const bossPhase = entry?.bossPhase ?? 2;
 
   const awakenedKey = isAwakenedBossKey(monsterKey) ? monsterKey : null;
-  const awakenedUrl = useAwakenedBossSpriteUrl(awakenedKey);
+  const awakenedAttackUrl = useAwakenedBossSpriteUrl(awakenedKey, 'attack');
+  const awakenedNormalUrl = useAwakenedBossSpriteUrl(awakenedKey, 'normal');
   const babelUrl = useBabelBossSpriteUrl(bossPhase);
   const vfxKey = pickBossUltimateVfxKey(monsterKey || 'forest_treant', bossPhase);
   const ultVfxUrl = useChromaKeyedCombatVfx(vfxKey);
@@ -84,6 +85,7 @@ export function BossUltimateCutInOverlay({
   const meta = getBossEvolutionMetaByMonsterKey(monsterKey);
   if (!meta) return null;
 
+  const awakenedUrl = awakenedAttackUrl ?? awakenedNormalUrl;
   const spriteSrc =
     monsterKey === 'babel_leviathan'
       ? babelUrl

@@ -450,7 +450,7 @@ export function createInitialBattleState(params: {
               name: def.name,
               skillId: cfg.skillId,
               team: 'party',
-              cooldownMs: Math.min(maxCooldownMs, 5_500 + idx * 2_200),
+              cooldownMs: Math.min(maxCooldownMs, 7_000 + idx * 6_000),
               maxCooldownMs,
               actionState: 'idle',
               targetCombatantId: null,
@@ -815,10 +815,16 @@ function checkBossPhaseTransition(battle: BattleState, now: number): BattleState
           '每 20 秒吞噬注音並啟動【巴別寂滅吐息】，虛空漩渦、裂顎重咬與黑炎吐息全面覺醒！';
       }
 
-      const bannerText =
-        current.stageId === 'babel_abyss'
-          ? `${boss.name} 變身【裂界吞噬態】（二階段）！護盾上限 +${scaling.phase2ShieldBonus}，弱點全面切換，${phase2MechanicNote}`
-          : `${boss.name} 進入【狂暴二階段】！護盾上限 +${scaling.phase2ShieldBonus}，弱點全面切換，${phase2MechanicNote}`;
+      const phase2FormName =
+        current.stageId === 'ancient_forest'
+          ? '毒霧森皇態'
+          : current.stageId === 'ember_ruins'
+            ? '紅蓮熔核態'
+            : current.stageId === 'astral_sanctum'
+              ? '虛空審判態'
+              : '裂界吞噬態';
+
+      const bannerText = `${boss.name} 狂暴進化【${phase2FormName}】（二階段）！護盾上限 +${scaling.phase2ShieldBonus}，弱點全面切換，${phase2MechanicNote}`;
 
       current = {
         ...current,
@@ -832,10 +838,7 @@ function checkBossPhaseTransition(battle: BattleState, now: number): BattleState
           [
             {
               targetId: boss.id,
-              value:
-                current.stageId === 'babel_abyss'
-                  ? '形態轉變：裂界吞噬態！'
-                  : '狂暴二階段！弱點切換',
+              value: `狂暴進化：${phase2FormName}！`,
               tone: 'break',
             },
           ],
@@ -882,14 +885,19 @@ function checkBossPhaseTransition(battle: BattleState, now: number): BattleState
       };
 
       // Shepherd's Resonance: halve all active lambs' maxCooldownMs & clamp current cooldown!
-      const nextLambPets = current.lambPets?.map((pet) => {
+      const nextLambPets = current.lambPets?.map((pet, idx) => {
         const halvedMax = Math.max(3_000, Math.round(LAMB_SKILLS[pet.skillId].cooldownSec * 500));
         return {
           ...pet,
           maxCooldownMs: halvedMax,
           cooldownMs: Math.min(pet.cooldownMs, halvedMax),
-          speechText: '咩～牧者共鳴！冷卻減半！',
-          speechExpiresAt: now + 3_600,
+          ...(idx === 0
+            ? {
+                speechText: '咩～牧者共鳴！冷卻減半！',
+                speechExpiresAt: now + 2_600,
+                lastSpeechAt: now,
+              }
+            : {}),
         };
       });
 
@@ -4334,15 +4342,21 @@ function advanceReviveTick(battle: BattleState, deltaMs: number, now: number): B
 
         if (lambHelpers.length > 0 && lambPets) {
           const lambIds = new Set(lambHelpers.map((l) => l.id));
+          const leadLambId = lambHelpers[0]?.id;
           lambPets = lambPets.map((l) =>
             lambIds.has(l.id)
               ? {
                   ...l,
                   actionState: 'cheering',
                   targetCombatantId: targetId,
-                  actionTimerMs: 2_200,
-                  speechText: '咩～太好了醒過來了！',
-                  speechExpiresAt: now + 2_500,
+                  actionTimerMs: 2_000,
+                  ...(l.id === leadLambId
+                    ? {
+                        speechText: '咩～太好了醒過來了！',
+                        speechExpiresAt: now + 2_000,
+                        lastSpeechAt: now,
+                      }
+                    : {}),
                 }
               : l,
           );
@@ -4441,6 +4455,23 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
 
   const elapsedSec = getElapsedSec(battle);
   const usedHintWords = new Set<string>();
+  const LAMB_GLOBAL_SPEECH_COOLDOWN_MS = 6_500;
+  const LAMB_SELF_SPEECH_COOLDOWN_MS = 14_000;
+  let anySpeechActive = battle.lambPets.some(
+    (p) => Boolean(p.speechText) && (p.speechExpiresAt ?? 0) > now,
+  );
+  let lastGlobalSpeechAt = battle.lambPets.reduce(
+    (maxTs, p) => Math.max(maxTs, p.lastSpeechAt ?? 0),
+    0,
+  );
+  const canRoutineSpeak = (p: BattleLambPetState): boolean =>
+    !anySpeechActive &&
+    now - lastGlobalSpeechAt >= LAMB_GLOBAL_SPEECH_COOLDOWN_MS &&
+    now - (p.lastSpeechAt ?? 0) >= LAMB_SELF_SPEECH_COOLDOWN_MS;
+  const markSpoke = () => {
+    anySpeechActive = true;
+    lastGlobalSpeechAt = now;
+  };
 
   const nextLambPets: BattleLambPetState[] = battle.lambPets.map((pet) => {
     let nextPet: BattleLambPetState = pet;
@@ -4478,13 +4509,20 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
         const rescueTarget = sortedFallen[0];
         if (nextPet.actionState !== 'reviving' || nextPet.targetCombatantId !== rescueTarget.id) {
           changed = true;
+          const allowUrgentSpeech = now - lastGlobalSpeechAt >= 1_500;
+          if (allowUrgentSpeech) markSpoke();
           nextPet = {
             ...nextPet,
             actionState: 'reviving',
             targetCombatantId: rescueTarget.id,
             actionTimerMs: 0,
-            speechText: `咩～救救${rescueTarget.name}！`,
-            speechExpiresAt: now + 3_000,
+            ...(allowUrgentSpeech
+              ? {
+                  speechText: `咩～救救${rescueTarget.name}！`,
+                  speechExpiresAt: now + 2_200,
+                  lastSpeechAt: now,
+                }
+              : {}),
           };
         }
         return nextPet;
@@ -4532,14 +4570,21 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
         );
         floatingAdds.push({ targetId: targetAlly.id, value: `小羊絨盾 +${shieldAmt}`, tone: 'buff' });
       }
+      const canSpeak = needsHeal && canRoutineSpeak(nextPet);
+      if (canSpeak) markSpoke();
       return {
         ...nextPet,
         cooldownMs: resetCd,
         actionState: 'running_to_ally',
         targetCombatantId: targetAlly.id,
-        actionTimerMs: 2_600,
-        speechText: needsHeal ? '咩～蹭蹭補血！' : '咩～元氣絨盾！',
-        speechExpiresAt: now + 2_800,
+        actionTimerMs: 2_100,
+        ...(canSpeak
+          ? {
+              speechText: '咩～蹭蹭補血！',
+              speechExpiresAt: now + 1_900,
+              lastSpeechAt: now,
+            }
+          : {}),
       };
     }
 
@@ -4555,14 +4600,21 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
           : c,
       );
       floatingAdds.push({ targetId: targetAlly.id, value: `急救絨盾 +${shieldAmt}`, tone: 'buff' });
+      const canSpeak = canRoutineSpeak(nextPet);
+      if (canSpeak) markSpoke();
       return {
         ...nextPet,
         cooldownMs: resetCd,
         actionState: 'running_to_ally',
         targetCombatantId: targetAlly.id,
-        actionTimerMs: 2_400,
-        speechText: '咩～先套個防護盾！',
-        speechExpiresAt: now + 2_600,
+        actionTimerMs: 2_000,
+        ...(canSpeak
+          ? {
+              speechText: '咩～套個防護盾！',
+              speechExpiresAt: now + 1_800,
+              lastSpeechAt: now,
+            }
+          : {}),
       };
     }
 
@@ -4619,11 +4671,6 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
         );
         const isBible = Boolean(chosen.isBible || chosen.category === 'bible');
 
-        floatingAdds.push({
-          targetId: pickedAlly.id,
-          value: `提示「${firstChar}…」!`,
-          tone: 'buff',
-        });
         logs = appendLog(
           logs,
           elapsedSec,
@@ -4631,12 +4678,15 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
           'sky',
         );
 
+        // Word hint is cleanly routed to the ZhuyinPoolPanel inspiration strip; only pop a brief battlefield nudge if quiet
+        const canSpeakHint = canRoutineSpeak(nextPet);
+        if (canSpeakHint) markSpoke();
         return {
           ...nextPet,
           cooldownMs: resetCd,
           actionState: 'running_to_ally',
           targetCombatantId: pickedAlly.id,
-          actionTimerMs: 3_000,
+          actionTimerMs: 2_200,
           lastHintedWord: chosen.word,
           activeHint: {
             targetCombatantId: pickedAlly.id,
@@ -4647,8 +4697,13 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
             hitsWeakness,
             expiresAt: now + 13_000,
           },
-          speechText: `咩～試試「${firstChar}…」！`,
-          speechExpiresAt: now + 13_000,
+          ...(canSpeakHint
+            ? {
+                speechText: `靈感「${firstChar}…」送到底下囉！`,
+                speechExpiresAt: now + 2_000,
+                lastSpeechAt: now,
+              }
+            : {}),
         };
       }
       return { ...nextPet, cooldownMs: 6_000 };
@@ -4724,12 +4779,15 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
         : extendedBreak
           ? 'extend'
           : 'shave';
+      // Routine shield_bonk impact is already stamped by the boss-side lambBonkBanner; only speak on BREAK shatter!
+      const canSpeak = didBreak;
+      if (canSpeak) markSpoke();
       return {
         ...nextPet,
         cooldownMs: resetCd,
         actionState: 'charging_boss',
         targetCombatantId: boss.id,
-        actionTimerMs: 2_000,
+        actionTimerMs: 1_800,
         lastBonk: {
           id: nextId('bonk'),
           outcome: bonkOutcome,
@@ -4738,12 +4796,13 @@ function advanceLambPetsTick(battle: BattleState, deltaMs: number, now: number):
           targetId: boss.id,
           timestamp: now,
         },
-        speechText: didBreak
-          ? '咩咩破防！！'
-          : extendedBreak
-            ? '咩咩追擊 +1s！'
-            : '咩咩破盾 -1！',
-        speechExpiresAt: now + 2_400,
+        ...(canSpeak
+          ? {
+              speechText: '咩咩破防！！',
+              speechExpiresAt: now + 2_000,
+              lastSpeechAt: now,
+            }
+          : {}),
       };
     }
 

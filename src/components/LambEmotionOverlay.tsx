@@ -35,6 +35,8 @@ export interface ResolveLambMoodInput {
   joyBurstActive: boolean;
   angerBurstActive: boolean;
   sorrowBurstActive: boolean;
+  /** When false, ambient/party-wide moods animate the lamb's body without stacking duplicate emote bubbles on all 3 lambs */
+  allowAmbientEmote?: boolean;
 }
 
 /**
@@ -52,6 +54,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
     joyBurstActive,
     angerBurstActive,
     sorrowBurstActive,
+    allowAmbientEmote = true,
   } = input;
 
   // 1. Direct click/tap petting interaction on the battlefield -> instant Delight!
@@ -121,7 +124,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
   if (battleStatus === 'victory') {
     return {
       mood: 'joy',
-      emote: 'joy_notes',
+      emote: allowAmbientEmote ? 'joy_notes' : null,
       bodyAnimClass: 'animate-lamb-joy-hop',
       castVfx: null,
     };
@@ -130,7 +133,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
   if (battleStatus === 'defeat') {
     return {
       mood: 'sorrow',
-      emote: 'sorrow_tear',
+      emote: allowAmbientEmote ? 'sorrow_tear' : null,
       bodyAnimClass: 'animate-lamb-sorrow-shiver',
       castVfx: null,
     };
@@ -140,7 +143,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
   if (anyAllyDown || sorrowBurstActive) {
     return {
       mood: 'sorrow',
-      emote: 'sorrow_tear',
+      emote: allowAmbientEmote ? 'sorrow_tear' : null,
       bodyAnimClass: 'animate-lamb-sorrow-shiver',
       castVfx: null,
     };
@@ -149,7 +152,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
   if (angerBurstActive) {
     return {
       mood: 'anger',
-      emote: 'anger_vein',
+      emote: allowAmbientEmote ? 'anger_vein' : null,
       bodyAnimClass: 'animate-lamb-anger-stomp',
       castVfx: null,
     };
@@ -158,7 +161,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
   if (bossBroken || joyBurstActive) {
     return {
       mood: 'joy',
-      emote: 'joy_notes',
+      emote: allowAmbientEmote ? 'joy_notes' : null,
       bodyAnimClass: 'animate-lamb-joy-hop',
       castVfx: null,
     };
@@ -167,7 +170,7 @@ export function resolveLambExpression(input: ResolveLambMoodInput): ResolvedLamb
   if (anyAllyCritical) {
     return {
       mood: 'sorrow',
-      emote: 'sorrow_tear',
+      emote: null,
       bodyAnimClass: 'animate-lamb-sorrow-shiver',
       castVfx: null,
     };
@@ -231,21 +234,21 @@ export function LambPixelEmoteBubble({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute -top-5 -right-2 z-30 animate-lamb-emote-pop"
+      className="pointer-events-none absolute -top-3.5 -right-1.5 z-30 animate-lamb-emote-pop"
       style={{
-        filter: `drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 6px ${frameBorder}88)`,
+        filter: `drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 5px ${frameBorder}88)`,
       }}
     >
       <div
-        className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-md border"
+        className="relative flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-md border"
         style={{
           backgroundColor: `${frameBg}ee`,
           borderColor: frameBorder,
         }}
       >
         <svg
-          width="18"
-          height="18"
+          width="15"
+          height="15"
           viewBox="0 0 16 16"
           shapeRendering="crispEdges"
           style={{ imageRendering: 'pixelated' }}

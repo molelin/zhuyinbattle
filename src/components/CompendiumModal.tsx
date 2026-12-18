@@ -14,7 +14,12 @@ import type { StageId, WordCategory, WordVerificationResult } from '../shared/ty
 import { BOSS_PHASE_EVOLUTION_BY_STAGE } from '../utils/bossAwakenedSprites.ts';
 import { loadBossAwakeningCodex } from '../utils/storage.ts';
 import { verifyWordWithFallback } from '../utils/wordApiClient.ts';
-import { HeroPixelSprite, MonsterPixelSprite, getBossFormLabel } from './PixelSprites.tsx';
+import {
+  HeroPixelSprite,
+  MonsterPixelSprite,
+  getBossFormLabel,
+  type SpritePose,
+} from './PixelSprites.tsx';
 
 interface CompendiumModalProps {
   onClose: () => void;
@@ -30,6 +35,12 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
     ember_ruins: 2,
     astral_sanctum: 2,
     babel_abyss: 2,
+  });
+  const [previewPoseByStage, setPreviewPoseByStage] = useState<Record<StageId, SpritePose>>({
+    ancient_forest: 'normal',
+    ember_ruins: 'normal',
+    astral_sanctum: 'normal',
+    babel_abyss: 'normal',
   });
 
   // Live Lookup state
@@ -363,6 +374,7 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
                   const evoMeta = BOSS_PHASE_EVOLUTION_BY_STAGE[stage.id];
                   const codexEntry = bossCodex[stage.id];
                   const activePhase = previewPhaseByStage[stage.id] ?? 2;
+                  const activePose = previewPoseByStage[stage.id] ?? 'normal';
                   const maxPhaseSeen = codexEntry?.maxPhaseSeen ?? 0;
                   const victories = codexEntry?.victories ?? 0;
                   const sigWeakness = STAGE_SIGNATURE_THEME_WEAKNESS[stage.id];
@@ -376,8 +388,13 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
                         ]
                       : [
                           { phase: 1, label: '一階通常' },
-                          { phase: 2, label: '二階覺醒' },
+                          { phase: 2, label: '二階狂暴' },
                         ];
+                  const poseOptions: Array<{ pose: SpritePose; label: string }> = [
+                    { pose: 'normal', label: '待機' },
+                    { pose: 'attack', label: '攻擊' },
+                    { pose: 'hit', label: '受擊' },
+                  ];
 
                   const haloHex =
                     activePhase === 3
@@ -385,6 +402,17 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
                       : activePhase === 2
                         ? evoMeta.phase2PrimaryHex
                         : '#94a3b8';
+
+                  const previewAnimClass =
+                    activePose === 'normal'
+                      ? activePhase >= 2 && stage.boss.key === 'forest_treant'
+                        ? 'animate-boss-p2-idle-treant'
+                        : activePhase >= 2 && stage.boss.key === 'ember_drake'
+                          ? 'animate-boss-p2-idle-drake'
+                          : activePhase >= 2 && stage.boss.key === 'astral_archon'
+                            ? 'animate-boss-p2-idle-archon'
+                            : 'animate-boss-hover'
+                      : '';
 
                   return (
                     <div
@@ -441,21 +469,48 @@ export function CompendiumModal({ onClose }: CompendiumModalProps) {
                       </div>
 
                       <div className="flex items-center gap-4">
-                        <div className="relative shrink-0 w-28 h-28 rounded-md bg-[#0b0e17] border border-[#252d40] flex items-center justify-center overflow-hidden">
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-2 rounded-full blur-md opacity-55"
-                            style={{
-                              background: `radial-gradient(circle, ${haloHex}66 0%, transparent 72%)`,
-                            }}
-                          />
-                          <div className="relative z-10">
-                            <MonsterPixelSprite
-                              monsterKey={stage.boss.key}
-                              size={96}
-                              facing="left"
-                              bossPhase={activePhase}
+                        <div className="shrink-0 flex flex-col items-center gap-1.5">
+                          <div className="relative w-28 h-28 rounded-md bg-[#0b0e17] border border-[#252d40] flex items-center justify-center overflow-hidden">
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-2 rounded-full blur-md opacity-55"
+                              style={{
+                                background: `radial-gradient(circle, ${haloHex}66 0%, transparent 72%)`,
+                              }}
                             />
+                            <div
+                              key={`${stage.id}_${activePhase}_${activePose}`}
+                              className={`relative z-10 ${previewAnimClass}`}
+                            >
+                              <MonsterPixelSprite
+                                monsterKey={stage.boss.key}
+                                size={96}
+                                facing="left"
+                                pose={activePose}
+                                bossPhase={activePhase}
+                              />
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 p-0.5 bg-[#0e121d] rounded border border-[#262e42]">
+                            {poseOptions.map((opt) => (
+                              <button
+                                key={opt.pose}
+                                type="button"
+                                onClick={() =>
+                                  setPreviewPoseByStage((prev) => ({
+                                    ...prev,
+                                    [stage.id]: opt.pose,
+                                  }))
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                  activePose === opt.pose
+                                    ? 'bg-[#2a334a] text-[#fde68a]'
+                                    : 'text-[#94a3b8] hover:text-white'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
                           </div>
                         </div>
 

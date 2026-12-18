@@ -5,6 +5,7 @@ import {
   useBabelBossSpriteUrl,
 } from '../utils/babelBossSprites.ts';
 import {
+  getAwakenedBossPoseNaturalFacing,
   getBossEvolutionMetaByMonsterKey,
   isAwakenedBossKey,
   preloadAwakenedBossSprites,
@@ -576,65 +577,90 @@ export function getBossFormLabel(
 function AwakenedBossHd2dSprite({
   bossKey,
   size,
-  flipHorizontal,
+  facing,
   pose,
   fallbackNode,
 }: {
   bossKey: AwakenedBossKey;
   size: number;
-  flipHorizontal: boolean;
+  facing: 'left' | 'right';
   pose: SpritePose;
   fallbackNode: React.ReactNode;
 }) {
-  const spriteUrl = useAwakenedBossSpriteUrl(bossKey);
-  const [imgFailed, setImgFailed] = useState(false);
+  const poseUrl = useAwakenedBossSpriteUrl(bossKey, pose);
+  const normalUrl = useAwakenedBossSpriteUrl(bossKey, 'normal');
+  const [poseFailed, setPoseFailed] = useState(false);
+  const [normalFailed, setNormalFailed] = useState(false);
 
   useEffect(() => {
     preloadAwakenedBossSprites();
   }, []);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [bossKey, spriteUrl]);
+    setPoseFailed(false);
+  }, [bossKey, pose, poseUrl]);
 
-  if (!spriteUrl || imgFailed) {
+  useEffect(() => {
+    setNormalFailed(false);
+  }, [bossKey, normalUrl]);
+
+  const usingSpecificPose = pose !== 'normal' && Boolean(poseUrl) && !poseFailed;
+  const activeUrl = usingSpecificPose ? poseUrl : normalUrl;
+
+  if (!activeUrl || (!usingSpecificPose && normalFailed)) {
     return <>{fallbackNode}</>;
   }
+
+  const activePoseForFacing = usingSpecificPose ? pose : 'normal';
+  const naturalFacing = getAwakenedBossPoseNaturalFacing(bossKey, activePoseForFacing);
+  const flipHorizontal = naturalFacing !== facing;
 
   const meta = getBossEvolutionMetaByMonsterKey(bossKey);
   const formLabel = meta?.phase2FormLabel ?? '覺醒二階段';
   const rimPrimary =
     bossKey === 'forest_treant'
-      ? 'rgba(74, 222, 128, 0.78)'
+      ? 'rgba(74, 222, 128, 0.82)'
       : bossKey === 'ember_drake'
-        ? 'rgba(249, 115, 22, 0.86)'
-        : 'rgba(56, 189, 248, 0.85)';
+        ? 'rgba(249, 115, 22, 0.88)'
+        : 'rgba(56, 189, 248, 0.88)';
   const rimSecondary =
     bossKey === 'forest_treant'
-      ? 'rgba(250, 204, 21, 0.56)'
+      ? 'rgba(250, 204, 21, 0.6)'
       : bossKey === 'ember_drake'
-        ? 'rgba(250, 204, 21, 0.65)'
-        : 'rgba(250, 204, 21, 0.62)';
+        ? 'rgba(250, 204, 21, 0.68)'
+        : 'rgba(250, 204, 21, 0.65)';
 
-  const baseScale = 1.07;
-  const poseScale = pose === 'attack' ? baseScale * 1.07 : baseScale;
+  const baseScale = 1.08;
+  const poseScale = pose === 'attack' ? baseScale * 1.09 : baseScale;
   const poseFilter =
     pose === 'hit'
-      ? `drop-shadow(0 14px 16px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 24px ${rimPrimary}) brightness(1.42)`
+      ? `drop-shadow(0 14px 16px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 24px ${rimPrimary}) brightness(1.32)`
       : pose === 'attack'
-        ? `drop-shadow(0 18px 22px rgba(0, 0, 0, 0.94)) drop-shadow(0 0 26px ${rimPrimary}) drop-shadow(0 0 16px ${rimSecondary}) brightness(1.18)`
+        ? `drop-shadow(0 18px 24px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 28px ${rimPrimary}) drop-shadow(0 0 18px ${rimSecondary}) brightness(1.14)`
         : `drop-shadow(0 16px 20px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 18px ${rimPrimary}) drop-shadow(0 0 10px ${rimSecondary})`;
 
   return (
     <img
-      src={spriteUrl}
-      alt={`${formLabel} HD-2D 覺醒像素立繪`}
+      src={activeUrl}
+      alt={
+        pose === 'attack'
+          ? `${formLabel}（狂暴攻擊姿態）HD-2D 立繪`
+          : pose === 'hit'
+            ? `${formLabel}（受擊姿態）HD-2D 立繪`
+            : `${formLabel} HD-2D 覺醒像素立繪`
+      }
       width={size}
       height={size}
       draggable={false}
       referrerPolicy="no-referrer"
-      onError={() => setImgFailed(true)}
-      className="select-none object-contain pointer-events-none transition-transform duration-300"
+      onError={() => {
+        if (usingSpecificPose) {
+          setPoseFailed(true);
+        } else {
+          setNormalFailed(true);
+        }
+      }}
+      className="select-none object-contain pointer-events-none transition-transform duration-200"
       style={{
         width: `${size}px`,
         height: `${size}px`,
@@ -838,7 +864,7 @@ export function MonsterPixelSprite({
       <AwakenedBossHd2dSprite
         bossKey={monsterKey}
         size={size}
-        flipHorizontal={facing === 'right'}
+        facing={facing}
         pose={pose}
         fallbackNode={phase1Node}
       />

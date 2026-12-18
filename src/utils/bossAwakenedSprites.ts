@@ -1,30 +1,84 @@
 import { useEffect, useState } from 'react';
 import treantPhase2Src from '../assets/images/boss_treant_phase2_1797595598994.jpg';
+import treantPhase2AttackSrc from '../assets/images/boss_treant_p2_attack_1797607994702.jpg';
+import treantPhase2HitSrc from '../assets/images/boss_treant_p2_hit_1797607996713.jpg';
 import drakePhase2Src from '../assets/images/boss_drake_phase2_1797595598832.jpg';
+import drakePhase2AttackSrc from '../assets/images/boss_drake_p2_attack_1797607995130.jpg';
+import drakePhase2HitSrc from '../assets/images/boss_drake_p2_hit_1797607998902.jpg';
 import archonPhase2Src from '../assets/images/boss_archon_phase2_1797595599728.jpg';
+import archonPhase2AttackSrc from '../assets/images/boss_archon_p2_attack_1797607999599.jpg';
+import archonPhase2HitSrc from '../assets/images/boss_archon_p2_hit_1797608000917.jpg';
 import type { StageId } from '../shared/types.ts';
 
 export type AwakenedBossKey = 'forest_treant' | 'ember_drake' | 'astral_archon';
+export type AwakenedBossPose = 'normal' | 'attack' | 'hit';
 
 interface AwakenedSpriteSpec {
   src: string;
   keyMode: 'green' | 'magenta';
+  naturalFacing: 'left' | 'right';
 }
 
-const AWAKENED_SPRITE_SPECS: Record<AwakenedBossKey, AwakenedSpriteSpec> = {
+const AWAKENED_SPRITE_SPECS: Record<AwakenedBossKey, Record<AwakenedBossPose, AwakenedSpriteSpec>> = {
   forest_treant: {
-    src: treantPhase2Src,
-    keyMode: 'magenta',
+    normal: {
+      src: treantPhase2Src,
+      keyMode: 'magenta',
+      naturalFacing: 'left',
+    },
+    attack: {
+      src: treantPhase2AttackSrc,
+      keyMode: 'magenta',
+      naturalFacing: 'left',
+    },
+    hit: {
+      src: treantPhase2HitSrc,
+      keyMode: 'magenta',
+      naturalFacing: 'left',
+    },
   },
   ember_drake: {
-    src: drakePhase2Src,
-    keyMode: 'green',
+    normal: {
+      src: drakePhase2Src,
+      keyMode: 'green',
+      naturalFacing: 'left',
+    },
+    attack: {
+      src: drakePhase2AttackSrc,
+      keyMode: 'green',
+      naturalFacing: 'left',
+    },
+    hit: {
+      src: drakePhase2HitSrc,
+      keyMode: 'green',
+      naturalFacing: 'left',
+    },
   },
   astral_archon: {
-    src: archonPhase2Src,
-    keyMode: 'green',
+    normal: {
+      src: archonPhase2Src,
+      keyMode: 'green',
+      naturalFacing: 'left',
+    },
+    attack: {
+      src: archonPhase2AttackSrc,
+      keyMode: 'green',
+      naturalFacing: 'left',
+    },
+    hit: {
+      src: archonPhase2HitSrc,
+      keyMode: 'green',
+      naturalFacing: 'right',
+    },
   },
 };
+
+export function getAwakenedBossPoseNaturalFacing(
+  key: AwakenedBossKey,
+  pose: AwakenedBossPose = 'normal',
+): 'left' | 'right' {
+  return AWAKENED_SPRITE_SPECS[key][pose]?.naturalFacing ?? 'left';
+}
 
 export interface BossPhaseEvolutionMeta {
   stageId: StageId;
@@ -60,8 +114,8 @@ export const BOSS_PHASE_EVOLUTION_BY_STAGE: Record<StageId, BossPhaseEvolutionMe
     phase1FormLabel: '森守古木態',
     phase2FormLabel: '毒霧森皇態',
     phase2EnKicker: 'FOREST OVERDRIVE · PHASE II',
-    phase2Headline: '覺醒進化【毒霧森皇態】',
-    phase2Subtitle: '晶葉狂放、毒孢蔽林！古木再生詠唱與劇毒孢子風暴全面解放！',
+    phase2Headline: '狂暴進化【毒霧森皇態】',
+    phase2Subtitle: '血量低於 50%！晶葉狂放、雙爪風暴裂擊，古木再生與劇毒孢子風暴全面解放！',
     phase2FriendlyTip: '貼心攻略：多拼「火部」字快速破盾，詠唱回血時擊破護盾就能立刻打斷！',
     phase2CounterTip: '聖職者補血解毒、劍士開盾扛傷，優先瞄準火部弱點詞破防！',
     phase2PrimaryHex: '#22c55e',
@@ -84,8 +138,8 @@ export const BOSS_PHASE_EVOLUTION_BY_STAGE: Record<StageId, BossPhaseEvolutionMe
     phase1FormLabel: '岩鎧盤龍態',
     phase2FormLabel: '紅蓮熔核態',
     phase2EnKicker: 'MOLTEN AWAKENING · PHASE II',
-    phase2Headline: '覺醒進化【紅蓮熔核態】',
-    phase2Subtitle: '岩甲碎裂、烈翼燃天！焚城龍息與紅蓮烈焰席捲全場！',
+    phase2Headline: '狂暴進化【紅蓮熔核態】',
+    phase2Subtitle: '血量低於 50%！岩甲碎裂、熾翼騰空俯衝，焚城龍息與紅蓮烈焰席捲全場！',
     phase2FriendlyTip: '貼心攻略：搶先用發燙「熔岩注音」與「水部」字破盾，可觸發龍息反噬反炸魔王！',
     phase2CounterTip: '趁熱使用過熱注音＋水部詞加速破盾，打斷龍息能反炸 8% 巨額傷害！',
     phase2PrimaryHex: '#f97316',
@@ -108,8 +162,8 @@ export const BOSS_PHASE_EVOLUTION_BY_STAGE: Record<StageId, BossPhaseEvolutionMe
     phase1FormLabel: '星律戒守態',
     phase2FormLabel: '虛空審判態',
     phase2EnKicker: 'CELESTIAL JUDGMENT · PHASE II',
-    phase2Headline: '覺醒進化【虛空審判態】',
-    phase2Subtitle: '聖甲解鎖、星環全開！星界吞噬、審判星雨與星穹終末波降臨！',
+    phase2Headline: '狂暴進化【虛空審判態】',
+    phase2Subtitle: '血量低於 50%！星環全開、瞬移降臨，星界吞噬、審判星雨與星穹終末波爆發！',
     phase2FriendlyTip: '貼心攻略：多拼「心部」字與長詞破盾，破防暈眩期間會暫停吞噬注音倒數！',
     phase2CounterTip: '快用「心部」字與長詞擊破護盾，就能奪回注音並阻止星界吞噬！',
     phase2PrimaryHex: '#38bdf8',
@@ -188,8 +242,10 @@ export function isBossSignatureUltimateSkill(
   return isAoe && bossPhase >= 2;
 }
 
-const processedUrlCache = new Map<AwakenedBossKey, string>();
-const inFlightCache = new Map<AwakenedBossKey, Promise<string>>();
+type CacheKey = `${AwakenedBossKey}_${AwakenedBossPose}`;
+
+const processedUrlCache = new Map<CacheKey, string>();
+const inFlightCache = new Map<CacheKey, Promise<string>>();
 
 const clamp = (v: number, lo: number, hi: number): number =>
   v < lo ? lo : v > hi ? hi : v;
@@ -349,8 +405,11 @@ function keyMagentaPixels(data: Uint8ClampedArray, w: number, h: number): void {
   }
 }
 
-async function processAwakenedBossSprite(key: AwakenedBossKey): Promise<string> {
-  const spec = AWAKENED_SPRITE_SPECS[key];
+async function processAwakenedBossSprite(
+  key: AwakenedBossKey,
+  pose: AwakenedBossPose,
+): Promise<string> {
+  const spec = AWAKENED_SPRITE_SPECS[key][pose];
   if (typeof document === 'undefined') return spec.src;
 
   const img = await loadImage(spec.src);
@@ -426,44 +485,58 @@ async function processAwakenedBossSprite(key: AwakenedBossKey): Promise<string> 
   });
 }
 
-export function getAwakenedBossSpriteUrl(key: AwakenedBossKey): Promise<string> {
-  const existing = processedUrlCache.get(key);
+export function getAwakenedBossSpriteUrl(
+  key: AwakenedBossKey,
+  pose: AwakenedBossPose = 'normal',
+): Promise<string> {
+  const cacheKey: CacheKey = `${key}_${pose}`;
+  const existing = processedUrlCache.get(cacheKey);
   if (existing) return Promise.resolve(existing);
 
-  const pending = inFlightCache.get(key);
+  const pending = inFlightCache.get(cacheKey);
   if (pending) return pending;
 
-  const promise = processAwakenedBossSprite(key)
+  const promise = processAwakenedBossSprite(key, pose)
     .then((url) => {
-      processedUrlCache.set(key, url);
-      inFlightCache.delete(key);
+      processedUrlCache.set(cacheKey, url);
+      inFlightCache.delete(cacheKey);
       return url;
     })
     .catch(() => {
-      inFlightCache.delete(key);
-      return AWAKENED_SPRITE_SPECS[key].src;
+      inFlightCache.delete(cacheKey);
+      return AWAKENED_SPRITE_SPECS[key][pose].src;
     });
 
-  inFlightCache.set(key, promise);
+  inFlightCache.set(cacheKey, promise);
   return promise;
 }
 
-export function getCachedAwakenedBossSpriteUrl(key: AwakenedBossKey): string | null {
-  return processedUrlCache.get(key) ?? null;
+export function getCachedAwakenedBossSpriteUrl(
+  key: AwakenedBossKey,
+  pose: AwakenedBossPose = 'normal',
+): string | null {
+  return processedUrlCache.get(`${key}_${pose}`) ?? null;
 }
 
 let preloadedAwakened = false;
 export function preloadAwakenedBossSprites(): void {
   if (preloadedAwakened || typeof window === 'undefined') return;
   preloadedAwakened = true;
-  (['forest_treant', 'ember_drake', 'astral_archon'] as AwakenedBossKey[]).forEach((key) => {
-    void getAwakenedBossSpriteUrl(key);
-  });
+  const keys: AwakenedBossKey[] = ['forest_treant', 'ember_drake', 'astral_archon'];
+  const poses: AwakenedBossPose[] = ['normal', 'attack', 'hit'];
+  for (const key of keys) {
+    for (const pose of poses) {
+      void getAwakenedBossSpriteUrl(key, pose);
+    }
+  }
 }
 
-export function useAwakenedBossSpriteUrl(key: AwakenedBossKey | null): string | null {
+export function useAwakenedBossSpriteUrl(
+  key: AwakenedBossKey | null,
+  pose: AwakenedBossPose = 'normal',
+): string | null {
   const [url, setUrl] = useState<string | null>(() =>
-    key ? getCachedAwakenedBossSpriteUrl(key) : null,
+    key ? getCachedAwakenedBossSpriteUrl(key, pose) : null,
   );
 
   useEffect(() => {
@@ -472,18 +545,18 @@ export function useAwakenedBossSpriteUrl(key: AwakenedBossKey | null): string | 
       return;
     }
     let active = true;
-    const cached = getCachedAwakenedBossSpriteUrl(key);
+    const cached = getCachedAwakenedBossSpriteUrl(key, pose);
     if (cached) {
       setUrl(cached);
       return;
     }
-    void getAwakenedBossSpriteUrl(key).then((resolved) => {
+    void getAwakenedBossSpriteUrl(key, pose).then((resolved) => {
       if (active) setUrl(resolved);
     });
     return () => {
       active = false;
     };
-  }, [key]);
+  }, [key, pose]);
 
   return url;
 }

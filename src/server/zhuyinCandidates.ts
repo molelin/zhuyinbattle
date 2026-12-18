@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { isCuratedBibleWord } from '../shared/bibleClassifier.ts';
 import { DICTIONARY, decomposeSyllableToAtoms } from '../shared/dictionary.ts';
 import { getSingleCharCandidates, splitTonedSyllable } from '../shared/zhuyinPhonetics.ts';
 
@@ -237,7 +238,7 @@ export async function lookupZhuyinCandidates(params: {
     return {
       word,
       used: usedSet.has(word),
-      isBible: meta?.isBible,
+      isBible: Boolean(meta?.isBible || isCuratedBibleWord(word)),
       isIdiom: meta?.isIdiom,
       hitsWeakness,
     };

@@ -343,8 +343,8 @@ export const STAGES: Record<StageId, StageDefinition> = {
         { name: '落葉震盪（全體）', target: 'all', powerMultiplier: 0.72 },
       ],
       phase2Intents: [
-        { name: '狂暴巨根重鎚（單體）', target: 'single', powerMultiplier: 1.25, phase2Only: true },
         { name: '劇毒孢子風暴（全體）', target: 'all', powerMultiplier: 0.92, phase2Only: true },
+        { name: '狂暴巨根重鎚（單體）', target: 'single', powerMultiplier: 1.25, phase2Only: true },
         { name: '森林怒嚎（全體）', target: 'all', powerMultiplier: 0.88, phase2Only: true },
       ],
     },

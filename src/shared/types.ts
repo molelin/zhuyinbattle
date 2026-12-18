@@ -555,6 +555,7 @@ export interface BattleLambPetState {
   lastBonk?: BattleLambBonkEvent;
   speechText?: string;
   speechExpiresAt?: number;
+  lastSpeechAt?: number;
 }
 
 export interface RoomSlot {

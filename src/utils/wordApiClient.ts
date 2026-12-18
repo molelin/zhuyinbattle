@@ -1,7 +1,12 @@
 import {
+  isCuratedBibleWord,
+  isMoedictDefinitionBiblical,
+  lookupCuratedBibleTerm,
+  validateBibleVerseRecords,
+} from '../shared/bibleClassifier.ts';
+import {
   ALL_ZHUYIN_SYMBOLS,
   DICTIONARY,
-  OFFLINE_BIBLE_TITLES,
   OFFLINE_WORD_BY_TEXT,
   computeWordPower,
   decomposeSyllableToAtoms,
@@ -256,31 +261,20 @@ async function tryDirectFhlBibleLookup(word: string): Promise<DirectBibleEntry> 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2800);
   try {
-    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=16&gb=0`;
+    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=20&gb=0`;
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return { status: 'offline', count: 0, ref: '', snippet: '' };
     const data = (await res.json()) as DirectFhlResponse;
     const records = Array.isArray(data.record) ? data.record : [];
 
     if (records.length > 0) {
-      const bodyMatch = records.find((r) => {
-        const bodyOnly = String(r.bible_text || '').replace(/【[^】]*】/g, '');
-        return bodyOnly.includes(word);
-      });
-      if (bodyMatch) {
-        const ref =
-          `${bodyMatch.chineses || ''} ${bodyMatch.chap || ''}:${bodyMatch.sec || ''}`.trim() ||
-          '和合本聖經';
-        const snippet = String(bodyMatch.bible_text || '')
-          .replace(/【[^】]*】/g, '')
-          .replace(/\s+/g, '')
-          .trim()
-          .slice(0, 88);
+      const validated = validateBibleVerseRecords(word, records);
+      if (validated.matched) {
         const entry: DirectBibleEntry = {
           status: 'found',
-          count: Math.max(1, data.record_count ?? records.length),
-          ref,
-          snippet,
+          count: Math.max(validated.cleanMatchCount, data.record_count ?? records.length),
+          ref: validated.ref,
+          snippet: validated.snippet,
         };
         directBibleCache.set(word, entry);
         return entry;
@@ -448,7 +442,7 @@ async function verifyWordLocalFallback(params: {
 
   const db = await loadStaticPhraseDb();
   const offlineEntry = OFFLINE_WORD_BY_TEXT.get(normalized);
-  const curatedBibleRef = OFFLINE_BIBLE_TITLES.get(normalized);
+  const curatedBible = lookupCuratedBibleTerm(normalized);
   const phraseReadings = db.wordToReadings.get(normalized) ?? [];
 
   let dictStatus: 'found' | 'not_found' | 'offline' = 'not_found';
@@ -470,18 +464,17 @@ async function verifyWordLocalFallback(params: {
     dictDef = chars.length >= 4 ? '台灣繁體常用成語／四字詞（離線詞庫）' : '台灣繁體常用詞彙（離線詞庫）';
   }
 
-  let isBibleFound = Boolean(curatedBibleRef || offlineEntry?.category === 'bible');
+  let isBibleFound = Boolean(curatedBible);
   let bibleStatus: 'found' | 'not_found' | 'offline' = isBibleFound ? 'found' : 'not_found';
   let bibleCount = isBibleFound ? 1 : 0;
-  let bibleRef = curatedBibleRef ?? offlineEntry?.bibleRef ?? '';
-  let bibleSnippet = offlineEntry?.category === 'bible' ? offlineEntry.meaning : '';
+  let bibleRef = curatedBible?.ref ?? '';
+  let bibleSnippet = curatedBible?.snippet ?? '';
 
-  // Live browser-direct lookups (Moedict + 信望愛和合本聖經 CORS API) in parallel!
-  // Always check FHL Bible when not yet marked as Bible, even if dictStatus === 'found',
-  // so common words that also appear in 和合本聖經 properly trigger Bible bonuses & VFX.
+  // Only query Moedict & FHL Union Bible for words NOT already resolved as a general offline phrase or curated Bible term.
+  // Ordinary general words (加大, 大家, 一下, 大地, 之家) are never promoted to 聖經詞 merely via raw verse substring search.
   if (chars.length >= 2 && nonCjk.length === 0) {
     const needMoedict = dictStatus !== 'found';
-    const needFhlBible = !isBibleFound;
+    const needFhlBible = !isBibleFound && dictStatus !== 'found';
     if (needMoedict || needFhlBible) {
       const [directDict, directBible] = await Promise.all([
         needMoedict ? tryDirectMoedictLookup(normalized, chars.length) : Promise.resolve(null),
@@ -498,7 +491,14 @@ async function verifyWordLocalFallback(params: {
         }
       }
 
-      if (directBible?.status === 'found') {
+      const isMoedictBibleDef = dictStatus === 'found' && isMoedictDefinitionBiblical(dictDef);
+      if (isMoedictBibleDef) {
+        isBibleFound = true;
+        bibleStatus = 'found';
+        bibleCount = Math.max(1, directBible?.count ?? 1);
+        bibleRef = directBible?.ref || '聖經／信仰詞彙';
+        bibleSnippet = directBible?.snippet || dictDef;
+      } else if (dictStatus !== 'found' && directBible?.status === 'found') {
         isBibleFound = true;
         bibleStatus = 'found';
         bibleCount = directBible.count;
@@ -695,7 +695,7 @@ async function lookupZhuyinCandidatesLocalFallback(params: {
   const words: ZhuyinWordCandidate[] = rawWords
     .map((word) => {
       const meta = curatedMetaMap.get(word);
-      const isBible = Boolean(meta?.isBible || OFFLINE_BIBLE_TITLES.has(word));
+      const isBible = Boolean(meta?.isBible || isCuratedBibleWord(word));
       const isIdiom = Boolean(meta?.isIdiom || Array.from(word).length >= 4);
       return {
         word,

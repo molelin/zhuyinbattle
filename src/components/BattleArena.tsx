@@ -267,9 +267,22 @@ function getBossActionMotionClass(monsterKey?: string, bossPhase: 1 | 2 | 3 = 1)
     if (bossPhase === 2) return 'animate-boss-abyss-rend';
     return 'animate-boss-astral';
   }
-  if (monsterKey === 'ember_drake') return 'animate-boss-swoop';
-  if (monsterKey === 'astral_archon') return 'animate-boss-astral';
-  return 'animate-boss-slam';
+  if (monsterKey === 'ember_drake') {
+    return bossPhase >= 2 ? 'animate-boss-p2-drake-cataclysm' : 'animate-boss-swoop';
+  }
+  if (monsterKey === 'astral_archon') {
+    return bossPhase >= 2 ? 'animate-boss-p2-archon-decree' : 'animate-boss-astral';
+  }
+  return bossPhase >= 2 ? 'animate-boss-p2-treant-rampage' : 'animate-boss-slam';
+}
+
+function getBossIdleMotionClass(monsterKey?: string, bossPhase: 1 | 2 | 3 = 1): string {
+  if (bossPhase >= 2) {
+    if (monsterKey === 'forest_treant') return 'animate-boss-p2-idle-treant';
+    if (monsterKey === 'ember_drake') return 'animate-boss-p2-idle-drake';
+    if (monsterKey === 'astral_archon') return 'animate-boss-p2-idle-archon';
+  }
+  return 'animate-boss-hover';
 }
 
 function getHeroHitMotionClass(
@@ -286,14 +299,22 @@ function getHeroHitMotionClass(
   return `animate-hit-caster-${recoilDir}`;
 }
 
-function getBossHitMotionClass(monsterKey: string | undefined, kind: HitReactionKind): string {
+function getBossHitMotionClass(
+  monsterKey: string | undefined,
+  kind: HitReactionKind,
+  bossPhase: 1 | 2 | 3 = 1,
+): string {
   if (kind === 'break') return 'animate-boss-hit-break';
   if (kind === 'crit' || kind === 'heavy') return 'animate-boss-hit-heavy';
   if (kind === 'guard') return 'animate-hit-guard-right';
   if (monsterKey === 'babel_leviathan') return 'animate-boss-hit-abyss';
-  if (monsterKey === 'ember_drake' || monsterKey === 'ember_sentinel') return 'animate-boss-hit-drake';
-  if (monsterKey === 'astral_archon' || monsterKey === 'astral_wraith') return 'animate-boss-hit-astral';
-  return 'animate-boss-hit-treant';
+  if (monsterKey === 'ember_drake' || monsterKey === 'ember_sentinel') {
+    return bossPhase >= 2 ? 'animate-boss-p2-hit-drake' : 'animate-boss-hit-drake';
+  }
+  if (monsterKey === 'astral_archon' || monsterKey === 'astral_wraith') {
+    return bossPhase >= 2 ? 'animate-boss-p2-hit-astral' : 'animate-boss-hit-astral';
+  }
+  return bossPhase >= 2 ? 'animate-boss-p2-hit-treant' : 'animate-boss-hit-treant';
 }
 
 function getHitReactionDurationMs(kind: HitReactionKind, isBoss: boolean): number {
@@ -480,6 +501,7 @@ export function BattleArena({
     expiresAt: number;
   } | null>(null);
   const lambMoodTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastLambMoodBurstAtRef = useRef<number>(0);
   const [pettedLambById, setPettedLambById] = useState<
     Record<string, { quote: string; expiresAt: number }>
   >({});
@@ -489,9 +511,14 @@ export function BattleArena({
   const prevLambWordTsRef = useRef<number>(battle.lastWordEvent?.timestamp ?? 0);
 
   const triggerLambMoodBurst = useCallback(
-    (mood: 'joy' | 'anger' | 'sorrow', durationMs = 2400) => {
+    (mood: 'joy' | 'anger' | 'sorrow', durationMs = 1800, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastLambMoodBurstAtRef.current < 9_500) {
+        return;
+      }
+      lastLambMoodBurstAtRef.current = now;
       if (lambMoodTimerRef.current) clearTimeout(lambMoodTimerRef.current);
-      const expiresAt = Date.now() + durationMs;
+      const expiresAt = now + durationMs;
       setLambMoodBurst({ mood, expiresAt });
       lambMoodTimerRef.current = setTimeout(() => {
         lambMoodTimerRef.current = null;
@@ -1935,19 +1962,19 @@ export function BattleArena({
     }
   }, [battle.lambPets, pushStageCanvasBurst, triggerChromaticFlash]);
 
-  // Reactive 喜怒哀樂 emotion bursts for companion lambs driven by live combat events
+  // Reactive 喜怒哀樂 emotion bursts for companion lambs driven by major combat highlights (throttled)
   useEffect(() => {
     if (!battle.lambPets || battle.lambPets.length === 0 || battle.status !== 'ongoing') return;
 
-    // 喜 (Joy): Boss enters BREAK!
+    // 喜 (Joy): Boss enters BREAK! (Always celebrate major break)
     if (battle.totalBreaks > prevLambBreaksRef.current) {
       prevLambBreaksRef.current = battle.totalBreaks;
-      triggerLambMoodBurst('joy', 3000);
+      triggerLambMoodBurst('joy', 2100, true);
       return;
     }
     prevLambBreaksRef.current = battle.totalBreaks;
 
-    // 怒 (Anger): Boss / enemy unleashes an attack on our party!
+    // 怒 (Anger): Boss / enemy unleashes an attack on our party (throttled by 9.5s cooldown)
     const anim = battle.lastAnimation;
     if (anim && anim.id !== prevLambAnimIdRef.current) {
       prevLambAnimIdRef.current = anim.id;
@@ -1956,22 +1983,17 @@ export function BattleArena({
         battle.combatants.some((c) => c.id === tid && c.team === myTeam),
       );
       if (actor && actor.team === 'enemy' && hitsMyTeam) {
-        triggerLambMoodBurst('anger', 2300);
+        triggerLambMoodBurst('anger', 1650, false);
         return;
       }
     }
 
-    // 喜 (Joy): Party lands a big Scripture / Idiom / Weakness word!
+    // 喜 (Joy): Party lands a massive burst word (throttled by 9.5s cooldown)
     const wordEv = battle.lastWordEvent;
     if (wordEv && wordEv.timestamp !== prevLambWordTsRef.current) {
       prevLambWordTsRef.current = wordEv.timestamp;
-      if (
-        wordEv.category === 'bible' ||
-        wordEv.category === 'idiom' ||
-        wordEv.hitWeakness ||
-        (wordEv.damage ?? 0) >= 160
-      ) {
-        triggerLambMoodBurst('joy', 2100);
+      if ((wordEv.damage ?? 0) >= 320) {
+        triggerLambMoodBurst('joy', 1650, false);
       }
     }
   }, [
@@ -3673,7 +3695,7 @@ export function BattleArena({
                 : bossDevourGulpTs > 0
                   ? 'animate-boss-devour-gulp'
                   : isHitting && hitReaction
-                    ? getBossHitMotionClass(boss.monsterKey, hitReaction.kind)
+                    ? getBossHitMotionClass(boss.monsterKey, hitReaction.kind, battle.bossPhase)
                     : isCharging
                       ? 'animate-actor-charge-left'
                       : isLunging
@@ -3683,7 +3705,7 @@ export function BattleArena({
                             ? 'translate-y-3 -rotate-5 opacity-85'
                             : 'animate-boss-broken-stagger'
                           : !battle.paused
-                            ? 'animate-boss-hover'
+                            ? getBossIdleMotionClass(boss.monsterKey, battle.bossPhase)
                             : ''
             }`}
           >
@@ -3695,7 +3717,7 @@ export function BattleArena({
               pose={
                 boss.isBroken || (isHitting && hitReaction?.kind !== 'guard')
                   ? 'hit'
-                  : isCharging || isLunging
+                  : isCharging || isLunging || Boolean(abyssTransformCutIn)
                     ? 'attack'
                     : 'normal'
               }
@@ -4150,11 +4172,12 @@ export function BattleArena({
                     boxShadow: `0 0 42px ${borderHex}99`,
                   }}
                 >
-                  <div className="shrink-0 hidden sm:flex items-center justify-center w-20 h-20 rounded-md bg-black/45 border border-white/10">
+                  <div className="shrink-0 hidden sm:flex items-center justify-center w-22 h-22 rounded-md bg-black/45 border border-white/10">
                     <MonsterPixelSprite
                       monsterKey={evoMeta.monsterKey}
-                      size={74}
+                      size={80}
                       facing="left"
+                      pose="attack"
                       bossPhase={abyssTransformCutIn.phase}
                     />
                   </div>
@@ -4196,112 +4219,237 @@ export function BattleArena({
 
             {/* Center Open Clash Airspace + Rescued Lamb Pet Companions on Diorama Floor */}
             <div className="relative flex flex-col items-center justify-end self-end flex-1 min-w-0">
-              {battle.mode !== 'pvp' && (battle.lambPets?.length ?? 0) > 0 ? (
-                <div className="flex flex-wrap items-end justify-center gap-1.5 sm:gap-3 pb-1 z-20">
-                  {(battle.lambPets ?? []).map((pet, petIdx) => {
-                    const lambDef = LOST_LAMB_DEFS[pet.lambId];
-                    const skillDef = LAMB_SKILLS[pet.skillId];
-                    const nowTs = Date.now();
-                    const pettedEntry = pettedLambById[pet.id];
-                    const isPetted = Boolean(pettedEntry && pettedEntry.expiresAt > nowTs);
-                    const activeSpeechText = isPetted
-                      ? pettedEntry.quote
-                      : pet.speechText && (pet.speechExpiresAt ?? 0) > nowTs
-                        ? pet.speechText
-                        : null;
-                    const cdPct =
-                      pet.maxCooldownMs > 0
-                        ? Math.max(
-                            0,
-                            Math.min(100, ((pet.maxCooldownMs - pet.cooldownMs) / pet.maxCooldownMs) * 100),
-                          )
-                        : 100;
-                    const petSize = stageHeight >= 300 ? 54 : 42;
+              {battle.mode !== 'pvp' && (battle.lambPets?.length ?? 0) > 0 ? (() => {
+                const lambList = battle.lambPets ?? [];
+                const nowTs = Date.now();
+                const bossUnit = battle.combatants.find((c) => c.team === 'enemy' && c.alive);
+                const bossBroken = Boolean(bossUnit?.isBroken);
+                const heroAllies = battle.combatants.filter((c) => c.team === myTeam);
+                const anyAllyDown = heroAllies.some((a) => !a.alive);
+                const anyAllyCritical = heroAllies.some(
+                  (a) => a.alive && a.maxHp > 0 && a.hp / a.maxHp <= 0.32,
+                );
+                const activeBurstMood =
+                  lambMoodBurst && lambMoodBurst.expiresAt > nowTs ? lambMoodBurst.mood : null;
 
-                    const bossUnit = battle.combatants.find((c) => c.team === 'enemy' && c.alive);
-                    const bossBroken = Boolean(bossUnit?.isBroken);
-                    const heroAllies = battle.combatants.filter((c) => c.team === myTeam);
-                    const anyAllyDown = heroAllies.some((a) => !a.alive);
-                    const anyAllyCritical = heroAllies.some(
-                      (a) => a.alive && a.maxHp > 0 && a.hp / a.maxHp <= 0.32,
-                    );
-                    const activeBurstMood =
-                      lambMoodBurst && lambMoodBurst.expiresAt > nowTs
-                        ? lambMoodBurst.mood
-                        : null;
+                // Suppress battlefield lamb callouts during fullscreen/major boss cut-ins so visual focus stays crisp
+                const majorCutInBlocking = Boolean(
+                  abyssTransformCutIn || bossUltCutIn || finisherBannerKey,
+                );
 
-                    const expr = resolveLambExpression({
-                      pet,
-                      battleStatus: battle.status,
-                      bossBroken,
-                      anyAllyDown,
-                      anyAllyCritical,
-                      isPetted,
-                      joyBurstActive: activeBurstMood === 'joy' || wordCombo.count >= 3,
-                      angerBurstActive: activeBurstMood === 'anger',
-                      sorrowBurstActive: activeBurstMood === 'sorrow',
-                    });
+                // Arbitrate AT MOST ONE active lamb callout bubble in a shared non-overlapping lane above the trio
+                let featuredCallout: {
+                  petId: string;
+                  petIdx: number;
+                  lambName: string;
+                  accentHex: string;
+                  text: string;
+                  isPetted: boolean;
+                  isCharging: boolean;
+                  priority: number;
+                  expiresAt: number;
+                } | null = null;
 
-                    const motionClass =
-                      pet.actionState === 'charging_boss'
-                        ? 'translate-x-20 sm:translate-x-36 -translate-y-4 scale-125 -rotate-6 z-30'
-                        : pet.actionState === 'running_to_ally'
-                          ? '-translate-x-5 sm:-translate-x-10 -translate-y-1.5 scale-105'
-                          : pet.actionState === 'reviving'
-                            ? '-translate-x-6 sm:-translate-x-12 -translate-y-1 scale-105'
-                            : pet.actionState === 'cheering'
-                              ? '-translate-y-3 scale-110'
-                              : '';
+                if (!majorCutInBlocking) {
+                  for (let idx = 0; idx < lambList.length; idx += 1) {
+                    const p = lambList[idx];
+                    const pLambDef = LOST_LAMB_DEFS[p.lambId];
+                    const pSkillDef = LAMB_SKILLS[p.skillId];
+                    const pPetted = pettedLambById[p.id];
+                    const pIsPetted = Boolean(pPetted && pPetted.expiresAt > nowTs);
+                    if (pIsPetted) {
+                      const cand = {
+                        petId: p.id,
+                        petIdx: idx,
+                        lambName: p.name,
+                        accentHex: '#f472b6',
+                        text: pPetted.quote,
+                        isPetted: true,
+                        isCharging: false,
+                        priority: 3,
+                        expiresAt: pPetted.expiresAt,
+                      };
+                      if (
+                        !featuredCallout ||
+                        cand.priority > featuredCallout.priority ||
+                        (cand.priority === featuredCallout.priority &&
+                          cand.expiresAt > featuredCallout.expiresAt)
+                      ) {
+                        featuredCallout = cand;
+                      }
+                      continue;
+                    }
+                    if (p.speechText && (p.speechExpiresAt ?? 0) > nowTs) {
+                      const isUrgent =
+                        p.actionState === 'charging_boss' || p.actionState === 'reviving';
+                      const cand = {
+                        petId: p.id,
+                        petIdx: idx,
+                        lambName: p.name,
+                        accentHex: pSkillDef.accentHex || pLambDef.accentHex,
+                        text: p.speechText,
+                        isPetted: false,
+                        isCharging: p.actionState === 'charging_boss',
+                        priority: isUrgent ? 2 : 1,
+                        expiresAt: p.speechExpiresAt ?? 0,
+                      };
+                      if (
+                        !featuredCallout ||
+                        cand.priority > featuredCallout.priority ||
+                        (cand.priority === featuredCallout.priority &&
+                          cand.expiresAt > featuredCallout.expiresAt)
+                      ) {
+                        featuredCallout = cand;
+                      }
+                    }
+                  }
+                }
 
-                    const auraColor =
-                      pet.actionState === 'charging_boss'
-                        ? 'radial-gradient(circle, rgba(254,240,138,0.92) 0%, rgba(251,146,60,0.62) 52%, transparent 76%)'
-                        : isPetted
-                          ? 'radial-gradient(circle, rgba(251,113,133,0.72) 0%, rgba(254,240,138,0.35) 55%, transparent 78%)'
-                          : battle.bossMechanic?.lambResonanceActive
-                            ? 'radial-gradient(circle, rgba(250,204,21,0.78) 0%, rgba(232,121,249,0.4) 55%, transparent 75%)'
-                            : expr.mood === 'anger'
-                              ? 'radial-gradient(circle, rgba(251,113,133,0.52) 0%, rgba(249,115,22,0.22) 55%, transparent 76%)'
-                              : expr.mood === 'joy'
-                                ? 'radial-gradient(circle, rgba(250,204,21,0.55) 0%, rgba(56,189,248,0.22) 55%, transparent 76%)'
-                                : `radial-gradient(circle, ${skillDef.accentHex}72 0%, transparent 72%)`;
+                // Compute speaker-aligned pointer tail % so the single centered bubble points cleanly to the exact lamb
+                const calloutTailLeftPct = featuredCallout
+                  ? lambList.length <= 1
+                    ? 50
+                    : lambList.length === 2
+                      ? featuredCallout.petIdx === 0
+                        ? 30
+                        : 70
+                      : featuredCallout.petIdx === 0
+                        ? 22
+                        : featuredCallout.petIdx === 1
+                          ? 50
+                          : 78
+                  : 50;
 
-                    return (
-                      <button
-                        key={pet.id}
-                        type="button"
-                        onClick={() => handlePetLamb(pet.id, pet.lambId)}
-                        title={`點擊撫摸 ${pet.name}！${skillDef.name}（${skillDef.shortTag}）`}
-                        aria-label={`撫摸小羊夥伴 ${pet.name}（${skillDef.name}）`}
-                        className={`group relative flex flex-col items-center select-none transition-transform duration-300 ease-out min-w-[44px] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#facc15] rounded-md ${motionClass}`}
+                // Pick AT MOST ONE lamb allowed to show a pixel emote badge (and hide emotes while a callout bubble is up)
+                const preferredAmbientLambId =
+                  anyAllyDown || activeBurstMood === 'sorrow' || battle.status === 'defeat'
+                    ? 'ancient_forest'
+                    : activeBurstMood === 'anger'
+                      ? 'ember_ruins'
+                      : 'astral_sanctum';
+                const ambientEmoteOwnerId =
+                  lambList.find((p) => p.lambId === preferredAmbientLambId)?.id ?? lambList[0]?.id;
+
+                const activeActionEmoteOwnerId =
+                  lambList.find((p) => p.actionState === 'charging_boss')?.id ??
+                  lambList.find((p) => p.actionState === 'reviving')?.id ??
+                  lambList.find((p) => p.actionState === 'running_to_ally')?.id ??
+                  null;
+                const singleEmoteOwnerId =
+                  featuredCallout || majorCutInBlocking
+                    ? null
+                    : activeActionEmoteOwnerId ?? ambientEmoteOwnerId;
+
+                return (
+                  <div className="relative flex flex-col items-center pb-1 z-20">
+                    {/* Single Unified Non-Overlapping Lamb Callout Rail (routed cleanly above trio with speaker pointer) */}
+                    {featuredCallout && (
+                      <div
+                        aria-live="polite"
+                        className={`pointer-events-none absolute bottom-[calc(100%+4px)] left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-black whitespace-nowrap shadow-md max-w-[200px] sm:max-w-[250px] ${
+                          featuredCallout.isCharging
+                            ? 'bg-[#3b1506]/95 text-[#fef08a] shadow-[0_0_12px_rgba(251,146,60,0.85)]'
+                            : featuredCallout.isPetted
+                              ? 'bg-[#2c1020]/95 text-[#ffe4e6] shadow-[0_0_10px_rgba(244,114,182,0.5)]'
+                              : 'bg-[#121726]/95 text-[#fef08a]'
+                        }`}
+                        style={{
+                          borderColor: `${featuredCallout.accentHex}dd`,
+                        }}
                       >
-                        {/* Lamb Speech Bubble (Skill Callout or Petting Quote) */}
-                        {activeSpeechText && (
-                          <div
-                            className={`mb-0.5 px-1.5 py-0.5 rounded border text-[9px] sm:text-[10px] font-black whitespace-nowrap shadow-md max-w-[140px] truncate ${
-                              pet.actionState === 'charging_boss'
-                                ? 'bg-[#3b1506]/95 text-[#fef08a] shadow-[0_0_12px_rgba(251,146,60,0.85)]'
-                                : isPetted
-                                  ? 'bg-[#2c1020]/95 text-[#ffe4e6] shadow-[0_0_10px_rgba(244,114,182,0.5)]'
-                                  : 'bg-[#141928]/95 text-[#fef08a]'
-                            }`}
-                            style={{
-                              borderColor: isPetted ? '#f472b6' : `${skillDef.accentHex}d9`,
-                            }}
-                          >
-                            {activeSpeechText}
-                          </div>
-                        )}
+                        <span
+                          className="shrink-0 font-extrabold"
+                          style={{ color: featuredCallout.accentHex }}
+                        >
+                          {featuredCallout.lambName}
+                        </span>
+                        <span className="truncate">{featuredCallout.text}</span>
+                        <span
+                          aria-hidden="true"
+                          className="absolute -bottom-1 w-2 h-2 rotate-45 border-r border-b -translate-x-1/2"
+                          style={{
+                            left: `${calloutTailLeftPct}%`,
+                            backgroundColor: featuredCallout.isCharging
+                              ? '#3b1506'
+                              : featuredCallout.isPetted
+                                ? '#2c1020'
+                                : '#121726',
+                            borderColor: `${featuredCallout.accentHex}dd`,
+                          }}
+                        />
+                      </div>
+                    )}
 
-                        {/* Active Skill Aura + 喜怒哀樂 Pixel Emote + Interactive Casting VFX + Sprite */}
-                        <div className="relative flex flex-col items-center">
-                          {/* HD-2D Floating Pixel Emote Bubble (喜 / 怒 / 哀 / 樂 / 急救 / 靈感) */}
-                          {expr.emote && (
-                            <LambPixelEmoteBubble
-                              key={`${pet.id}_${expr.emote}`}
-                              emote={expr.emote}
-                            />
-                          )}
+                    <div className="flex flex-nowrap items-end justify-center gap-2 sm:gap-4">
+                      {lambList.map((pet, petIdx) => {
+                        const lambDef = LOST_LAMB_DEFS[pet.lambId];
+                        const skillDef = LAMB_SKILLS[pet.skillId];
+                        const pettedEntry = pettedLambById[pet.id];
+                        const isPetted = Boolean(pettedEntry && pettedEntry.expiresAt > nowTs);
+                        const cdPct =
+                          pet.maxCooldownMs > 0
+                            ? Math.max(
+                                0,
+                                Math.min(100, ((pet.maxCooldownMs - pet.cooldownMs) / pet.maxCooldownMs) * 100),
+                              )
+                            : 100;
+                        const petSize = stageHeight >= 300 ? 52 : 40;
+
+                        const expr = resolveLambExpression({
+                          pet,
+                          battleStatus: battle.status,
+                          bossBroken,
+                          anyAllyDown,
+                          anyAllyCritical,
+                          isPetted,
+                          joyBurstActive: activeBurstMood === 'joy',
+                          angerBurstActive: activeBurstMood === 'anger',
+                          sorrowBurstActive: activeBurstMood === 'sorrow',
+                          allowAmbientEmote: pet.id === singleEmoteOwnerId,
+                        });
+
+                        const motionClass =
+                          pet.actionState === 'charging_boss'
+                            ? 'translate-x-16 sm:translate-x-32 -translate-y-4 scale-120 -rotate-6 z-30'
+                            : pet.actionState === 'running_to_ally'
+                              ? '-translate-x-1.5 sm:-translate-x-3 -translate-y-1.5 scale-105'
+                              : pet.actionState === 'reviving'
+                                ? '-translate-x-2 sm:-translate-x-4 -translate-y-1 scale-105'
+                                : pet.actionState === 'cheering'
+                                  ? '-translate-y-2 scale-108'
+                                  : '';
+
+                        const auraColor =
+                          pet.actionState === 'charging_boss'
+                            ? 'radial-gradient(circle, rgba(254,240,138,0.92) 0%, rgba(251,146,60,0.62) 52%, transparent 76%)'
+                            : isPetted
+                              ? 'radial-gradient(circle, rgba(251,113,133,0.72) 0%, rgba(254,240,138,0.35) 55%, transparent 78%)'
+                              : battle.bossMechanic?.lambResonanceActive
+                                ? 'radial-gradient(circle, rgba(250,204,21,0.78) 0%, rgba(232,121,249,0.4) 55%, transparent 75%)'
+                                : expr.mood === 'anger'
+                                  ? 'radial-gradient(circle, rgba(251,113,133,0.52) 0%, rgba(249,115,22,0.22) 55%, transparent 76%)'
+                                  : expr.mood === 'joy'
+                                    ? 'radial-gradient(circle, rgba(250,204,21,0.55) 0%, rgba(56,189,248,0.22) 55%, transparent 76%)'
+                                    : `radial-gradient(circle, ${skillDef.accentHex}72 0%, transparent 72%)`;
+
+                        return (
+                          <button
+                            key={pet.id}
+                            type="button"
+                            onClick={() => handlePetLamb(pet.id, pet.lambId)}
+                            title={`點擊撫摸 ${pet.name}！${skillDef.name}（${skillDef.shortTag}）`}
+                            aria-label={`撫摸小羊夥伴 ${pet.name}（${skillDef.name}）`}
+                            className={`group relative flex flex-col items-center select-none transition-transform duration-300 ease-out w-[54px] sm:w-[76px] shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#facc15] rounded-md ${motionClass}`}
+                          >
+                            {/* Active Skill Aura + 喜怒哀樂 Pixel Emote + Interactive Casting VFX + Sprite */}
+                            <div className="relative flex flex-col items-center">
+                              {/* HD-2D Floating Pixel Emote Bubble (strictly at most ONE across all 3 lambs & never collides with callout) */}
+                              {expr.emote && pet.id === singleEmoteOwnerId && (
+                                <LambPixelEmoteBubble
+                                  key={`${pet.id}_${expr.emote}`}
+                                  emote={expr.emote}
+                                />
+                              )}
 
                           {/* Per-Skill & Petting Interactive Particle VFX */}
                           <LambCastInteractionVfx castVfx={expr.castVfx} />
@@ -4364,7 +4512,7 @@ export function BattleArena({
 
                         {/* Compact Name + Skill Cooldown Bar */}
                         <div
-                          className={`mt-0.5 px-1.5 py-0.5 rounded bg-[#0c101b]/82 backdrop-blur-sm min-w-[54px] text-center border ${
+                          className={`mt-0.5 w-full px-1 py-0.5 rounded bg-[#0c101b]/82 backdrop-blur-sm text-center border ${
                             battle.bossMechanic?.lambResonanceActive
                               ? 'border-[#facc15]/80 shadow-[0_0_10px_rgba(250,204,21,0.35)]'
                               : isPetted
@@ -4372,17 +4520,17 @@ export function BattleArena({
                                 : 'border-[#2c354c]/85'
                           }`}
                         >
-                          <div className="flex items-center justify-center gap-1 text-[9px] leading-none">
+                          <div className="flex items-center justify-center gap-0.5 text-[9px] leading-none">
                             <span
-                              className="font-bold"
+                              className="font-bold shrink-0"
                               style={{ color: lambDef.accentHex }}
                             >
                               {pet.name}
                             </span>
                             {battle.bossMechanic?.lambResonanceActive && (
-                              <span className="font-mono font-black text-[#fef08a]">×2</span>
+                              <span className="font-mono font-black text-[#fef08a] shrink-0">×2</span>
                             )}
-                            <span className="text-[8px] text-[#cbd5e1] hidden sm:inline truncate max-w-[52px]">
+                            <span className="text-[8px] text-[#cbd5e1] hidden sm:inline truncate">
                               {pet.actionState === 'reviving' ? '急救中' : skillDef.shortTag}
                             </span>
                           </div>
@@ -4400,8 +4548,10 @@ export function BattleArena({
                       </button>
                     );
                   })}
-                </div>
-              ) : (
+                    </div>
+                  </div>
+                );
+              })() : (
                 <div className="hidden lg:flex flex-col items-center justify-center self-center opacity-50 pointer-events-none mb-12">
                   <div className="w-16 h-px bg-gradient-to-r from-transparent via-[#e0b354]/45 to-transparent" />
                 </div>

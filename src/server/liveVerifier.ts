@@ -1,6 +1,10 @@
 import {
+  isMoedictDefinitionBiblical,
+  lookupCuratedBibleTerm,
+  validateBibleVerseRecords,
+} from '../shared/bibleClassifier.ts';
+import {
   ALL_ZHUYIN_SYMBOLS,
-  OFFLINE_BIBLE_TITLES,
   OFFLINE_WORD_BY_TEXT,
   computeWordPower,
   decomposeSyllableToAtoms,
@@ -20,6 +24,7 @@ interface MoedictWordCacheEntry {
 
 interface BibleCacheEntry {
   status: 'found' | 'not_found' | 'offline';
+  source: 'curated' | 'verse' | 'none';
   count: number;
   ref: string;
   snippet: string;
@@ -220,65 +225,54 @@ export async function lookupUnionBibleWord(word: string): Promise<BibleCacheEntr
   const cached = bibleCache.get(word);
   if (cached) return cached;
 
+  // Tier 1: Authoritative curated Bible lexicon (books, people, places, theology, iconic phrases)
+  const curated = lookupCuratedBibleTerm(word);
+  if (curated) {
+    const result: BibleCacheEntry = {
+      status: 'found',
+      source: 'curated',
+      count: 1,
+      ref: curated.ref,
+      snippet: curated.snippet,
+    };
+    bibleCache.set(word, result);
+    return result;
+  }
+
+  // Tier 3: Live FHL Union Bible search with strict two-sided word-boundary & anti-fragment validation
   try {
-    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=16&gb=0`;
+    const url = `https://bible.fhl.net/json/se.php?VERSION=unv&orig=0&q=${encodeURIComponent(word)}&RANGE=0&limit=20&gb=0`;
     const res = await fetchWithTimeout(url, 4000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as FhlBibleResponse;
     const records = Array.isArray(data.record) ? data.record : [];
 
     if (records.length > 0) {
-      const bodyMatch = records.find((r) => {
-        const bodyOnly = String(r.bible_text || '').replace(/【[^】]*】/g, '');
-        return bodyOnly.includes(word);
-      });
-      if (bodyMatch) {
-        const ref = `${bodyMatch.chineses || ''} ${bodyMatch.chap || ''}:${bodyMatch.sec || ''}`.trim() || '和合本聖經';
-        const snippet = String(bodyMatch.bible_text || '')
-          .replace(/【[^】]*】/g, '')
-          .replace(/\s+/g, '')
-          .trim()
-          .slice(0, 88);
+      const validated = validateBibleVerseRecords(word, records);
+      if (validated.matched) {
         const result: BibleCacheEntry = {
           status: 'found',
-          count: data.record_count ?? records.length,
-          ref,
-          snippet,
+          source: 'verse',
+          count: Math.max(validated.cleanMatchCount, data.record_count ?? records.length),
+          ref: validated.ref,
+          snippet: validated.snippet,
         };
         bibleCache.set(word, result);
         return result;
       }
     }
 
-    // Check curated Bible book titles, theological terms & phrases (e.g., 創世記, 上帝, 五餅二魚)
-    const curatedRef = OFFLINE_BIBLE_TITLES.get(word);
-    const offlineEntry = OFFLINE_WORD_BY_TEXT.get(word);
-    if (curatedRef || offlineEntry?.category === 'bible') {
-      const result: BibleCacheEntry = {
-        status: 'found',
-        count: 1,
-        ref: curatedRef ?? offlineEntry?.bibleRef ?? '和合本聖經詞彙',
-        snippet: offlineEntry?.meaning ?? '',
-      };
-      bibleCache.set(word, result);
-      return result;
-    }
-
-    const notFound: BibleCacheEntry = { status: 'not_found', count: 0, ref: '', snippet: '' };
+    const notFound: BibleCacheEntry = {
+      status: 'not_found',
+      source: 'none',
+      count: 0,
+      ref: '',
+      snippet: '',
+    };
     bibleCache.set(word, notFound);
     return notFound;
   } catch {
-    const curatedRef = OFFLINE_BIBLE_TITLES.get(word);
-    const offlineEntry = OFFLINE_WORD_BY_TEXT.get(word);
-    if (curatedRef || offlineEntry?.category === 'bible') {
-      return {
-        status: 'found',
-        count: 1,
-        ref: curatedRef ?? offlineEntry?.bibleRef ?? '和合本聖經（離線備援）',
-        snippet: offlineEntry?.meaning ?? '',
-      };
-    }
-    return { status: 'offline', count: 0, ref: '', snippet: '' };
+    return { status: 'offline', source: 'none', count: 0, ref: '', snippet: '' };
   }
 }
 
@@ -464,7 +458,13 @@ export async function verifyWordLive(params: {
       : Promise.resolve<MoedictWordCacheEntry>({ status: 'not_found', readings: [], def: '' }),
     chars.length >= 2 && nonCjk.length === 0
       ? lookupUnionBibleWord(normalized)
-      : Promise.resolve<BibleCacheEntry>({ status: 'not_found', count: 0, ref: '', snippet: '' }),
+      : Promise.resolve<BibleCacheEntry>({
+          status: 'not_found',
+          source: 'none',
+          count: 0,
+          ref: '',
+          snippet: '',
+        }),
     Promise.all(
       uniqueChars.map(async (ch) => {
         const prons = await lookupMoedictChar(ch);
@@ -486,7 +486,14 @@ export async function verifyWordLive(params: {
   }
 
   const isDictFound = dictRes.status === 'found';
-  const isBibleFound = bibleRes.status === 'found';
+  const isCuratedBible = bibleRes.status === 'found' && bibleRes.source === 'curated';
+  const isMoedictBibleDef = isDictFound && isMoedictDefinitionBiblical(dictRes.def);
+  // Ordinary general dictionary words (e.g., 加大, 大家, 一下, 大地, 之家) must NOT be
+  // promoted to 聖經詞 merely because their characters appear inside the CUV Bible text.
+  const isBibleFound =
+    isCuratedBible ||
+    isMoedictBibleDef ||
+    (!isDictFound && bibleRes.status === 'found' && bibleRes.source === 'verse');
   const isWordVerified = isDictFound || isBibleFound;
 
   // Rule 3: Repeated identical character spam (e.g., 好好)
@@ -580,10 +587,14 @@ export async function verifyWordLive(params: {
     basePower,
     dictStatus: dictRes.status,
     dictDef: dictRes.def,
-    bibleStatus: bibleRes.status,
-    bibleCount: bibleRes.count,
-    bibleRef: bibleRes.ref,
-    bibleSnippet: bibleRes.snippet,
+    bibleStatus: isBibleFound
+      ? 'found'
+      : bibleRes.status === 'offline'
+        ? 'offline'
+        : 'not_found',
+    bibleCount: isBibleFound ? Math.max(1, bibleRes.count) : 0,
+    bibleRef: isBibleFound ? bibleRes.ref || '聖經／信仰詞彙' : '',
+    bibleSnippet: isBibleFound ? bibleRes.snippet || dictRes.def : '',
     charChecks: matchEval.charChecks,
     missingSymbolCount: matchEval.missingSymbolCount,
     wildcardAllowance,
